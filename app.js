@@ -312,7 +312,7 @@ function renderTranscriptView() {
     const ts = el('button', { type: 'button', className: 'tts', textContent: sg.t != null ? fmt(sg.t) : '–', title: sg.t != null ? 'Jump to this moment' : 'No timestamp' });
     if (sg.t == null) ts.disabled = true;
     const tx = el('span', { className: 'ttxt', textContent: sg.text });
-    const add = el('button', { type: 'button', className: 'tocap', textContent: '→ caption', title: 'Put this line in the next empty caption box' });
+    const add = el('button', { type: 'button', className: 'tocap', textContent: '-> caption', title: 'Put this line in the next empty caption box' });
     add.onclick = e => { e.stopPropagation(); addLineToCaption(sg.text, sg.t); };
     li.onclick = () => { if (sg.t != null) jumpTo(sg.t); };
     li.append(ts, tx, add); frag.append(li);
