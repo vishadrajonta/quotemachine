@@ -9,7 +9,7 @@ import qm_helper as H
 VID, AUD = sys.argv[1], sys.argv[2]
 FILES = {'/v.mp4': open(VID, 'rb').read(), '/a.m4a': open(AUD, 'rb').read()}
 UP_REQS = []          # (path, range) seen by the fake "googlevideo"
-FAIL_ONCE = {'v': False}
+FAIL_ONCE = {'v': 0}
 
 class Up(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
@@ -18,8 +18,8 @@ class Up(BaseHTTPRequestHandler):
         path = self.path.split('?')[0]
         data = FILES.get(path)
         if data is None: self.send_response(404); self.send_header('Content-Length', '0'); self.end_headers(); return
-        if FAIL_ONCE['v'] and path == '/v.mp4':
-            FAIL_ONCE['v'] = False
+        if FAIL_ONCE['v'] > 0 and path == '/v.mp4':
+            FAIL_ONCE['v'] -= 1
             self.send_response(403); self.send_header('Content-Length', '0'); self.end_headers(); return
         r = self.headers.get('Range'); UP_REQS.append((path, r))
         m = re.match(r'bytes=(\d+)-(\d*)', r or '')
@@ -106,8 +106,12 @@ r = c.getresponse(); first = r.read(1000); c.close()
 check('client abort mid-stream ok', len(first) == 1000 and req('GET', '/health')[0] == 200)
 
 # expired upstream URL -> re-extract once and retry
-FAIL_ONCE['v'] = True; before = len(CALLS)
-s, h, b = rget('bytes=0-99'); check('403 upstream triggers refresh + retry', s == 206 and b == v[:100] and len(CALLS) == before + 1, (s, CALLS))
+# transient 403: same URL is retried, no re-extraction
+FAIL_ONCE['v'] = 1; before = len(CALLS)
+s, h, b = rget('bytes=0-99'); check('transient 403 -> retry same url, no re-extract', s == 206 and b == v[:100] and len(CALLS) == before, (s, CALLS))
+# persistent 403 (3 failures): re-extract once, then succeed
+FAIL_ONCE['v'] = 3; before = len(CALLS)
+s, h, b = rget('bytes=0-99'); check('persistent 403 -> one re-extract + retry', s == 206 and b == v[:100] and len(CALLS) == before + 1, (s, CALLS))
 
 # captions
 s, h, b = req('GET', '/api/v1/captions/abcdefghijk'); j = json.loads(b)

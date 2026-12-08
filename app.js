@@ -106,16 +106,36 @@ function bindAudioSync() {
 // Where the clean player can get a stream, in order: helper on this computer -> public Invidious -> YouTube iframe.
 const HELPERS = ['http://localhost:8765', 'http://127.0.0.1:8765'];
 let helperBase = null;
-async function probeHelper() {
+let helperKnown = false;          // helper answered /health at least once this session
+async function probeHelper(allowPromptWait) {
   helperBase = null;
-  // Chrome asks "access other apps on this device" the first time a public site talks to localhost.
-  // Give the person time to click Allow instead of timing out while the prompt is open.
-  let wait = 2500;
-  try { const p = await navigator.permissions.query({ name: 'loopback-network' }); if (p.state === 'prompt') wait = 30000; } catch (e) { /* older browser */ }
+  // Chrome asks "access other apps on this device" the first time a public site talks to localhost, and the request
+  // just hangs until the person answers. Wait for that answer only when asked to (the Load click); background checks are quick.
+  let wait = helperKnown ? 1500 : 2500, st = 'unknown';
+  try { st = (await navigator.permissions.query({ name: 'loopback-network' })).state; } catch (e) { /* older browser */ }
+  if (st === 'denied') return null;
+  if (st === 'prompt' && allowPromptWait) wait = 30000;
   for (const b of HELPERS) {
-    try { const j = await fetchT(b + '/health', wait, true, { targetAddressSpace: 'loopback' }); if (j && j.ok) { helperBase = b; break; } } catch (e) { /* not running / denied */ }
+    try { const j = await fetchT(b + '/health', wait, true, { targetAddressSpace: 'loopback' }); if (j && j.ok) { helperBase = b; helperKnown = true; break; } } catch (e) { /* not running / blocked */ }
   }
   return helperBase;
+}
+// While the YouTube iframe is showing, keep checking for the helper in the background (quick probes). When it answers,
+// switch to the clean player automatically, so nobody has to click "Try clean player again".
+let helperWatch = 0;
+function watchForHelper() {
+  clearInterval(helperWatch);
+  let n = 0;
+  helperWatch = setInterval(async () => {
+    if (++n > 40 || state.mode !== 'iframe' || !state.vid || state.local) { clearInterval(helperWatch); return; }
+    const hb = await probeHelper(false);
+    if (!hb || state.mode !== 'iframe' || !state.vid) return;
+    clearInterval(helperWatch);
+    const my = ++plToken, msg = $('#urlmsg');
+    msg.textContent = 'Mac helper found. Getting video from your Mac…';
+    const r = await helperRound(hb, state.vid, Math.floor(state.lastSeek || state.startSec || 0) || null, my, msg, null, false);
+    if (r === 'retry' && my === plToken) msg.textContent = 'Clean player not available, using the YouTube player.';
+  }, 3000);
 }
 function resetMedia() {
   const v = $('#vid'), a = $('#aud');
@@ -131,37 +151,32 @@ function waitMeta(v, ms) {
   });
 }
 async function startPlayer(id, start) {
-  const my = ++plToken, msg = $('#urlmsg');
+  const my = ++plToken, msg = $('#urlmsg'), t0 = performance.now();
+  const secs = () => ((performance.now() - t0) / 1000).toFixed(1);
   state.local = false;
   setMode('native');
   msg.className = 'msg'; msg.textContent = 'Loading player…';
   const v = $('#vid'), a = $('#aud');
-  const hb = await probeHelper();
+
+  // 1) the helper on this computer. Once /health answers we commit to it (no Invidious timeout in between).
+  const hb = await probeHelper(true);
   if (my !== plToken) return;
-  const sources = [];
-  if (hb) sources.push({ label: 'Mac helper', base: hb, ms: 60000, tries: 1 });
-  for (const b of INSTANCES) sources.push({ label: 'Invidious', base: b, ms: 15000, tries: 2 });
+  if (hb) {
+    msg.textContent = 'Getting video from your Mac…';
+    const ok = await helperRound(hb, id, start, my, msg, secs, true);
+    if (ok !== 'retry') return;
+    // helper was up but failed twice: fall through to the other sources
+  }
+  if (my !== plToken) return;
+
+  // 2) public Invidious (one short try each), 3) YouTube iframe
   let lastErr = null;
-  for (const src of sources) {
+  for (const base of INSTANCES) {
     try {
-      msg.textContent = src.label === 'Mac helper' ? 'Loading player (Mac helper, first load takes a few seconds)…' : 'Loading player…';
-      let j = null;
-      for (let n = 0; n < src.tries && !j; n++) {
-        try { j = await fetchT(`${src.base}/api/v1/videos/${id}?local=true`, src.ms, true); } catch (e) { lastErr = e; if (my !== plToken) return; }
-      }
-      if (!j) continue;
+      msg.textContent = 'Loading player…';
+      const j = await fetchT(`${base}/api/v1/videos/${id}?local=true`, 8000, true);
       if (my !== plToken) return;
-      const st = pickStream(j); st.source = src.label; state.streamInfo = st;
-      bindAudioSync();
-      resetMedia();
-      v.crossOrigin = 'anonymous'; a.crossOrigin = 'anonymous';
-      v.src = st.url; if (st.audio) a.src = st.audio;
-      await waitMeta(v, 20000);
-      if (my !== plToken) return;
-      if (start) v.currentTime = start;
-      state.lastSeek = start || 0;
-      state.source = src.label;
-      msg.textContent = (start ? `Loaded. Starts at ${fmt(start)}. ` : 'Loaded. ') + `Player: ${src.label} (${v.videoWidth}×${v.videoHeight}).`;
+      await playStreams(j, 'Invidious', id, start, my, msg, secs);
       return;
     } catch (e) { lastErr = e; if (my !== plToken) return; }
   }
@@ -169,6 +184,37 @@ async function startPlayer(id, start) {
   msg.textContent = 'Clean player not available, using the YouTube player.';
   state.source = 'YouTube player';
   switchToIframe('Clean player failed (' + ((lastErr && lastErr.message) || 'no source') + '). Using the YouTube player and tab capture instead. Tip: run the Mac helper, or use "Load video file".');
+  watchForHelper();
+}
+// Ask the helper for the stream list and play it. Returns 'ok', 'stale' (a newer load started) or 'retry' (give up on helper).
+async function helperRound(hb, id, start, my, msg, secs, allowRetry) {
+  for (let attempt = 0; attempt < (allowRetry ? 2 : 1); attempt++) {
+    try {
+      const j = await fetchT(`${hb}/api/v1/videos/${id}?local=true`, 45000, true);
+      if (my !== plToken) return 'stale';
+      await playStreams(j, 'Mac helper', id, start, my, msg, secs);
+      return 'ok';
+    } catch (e) {
+      if (my !== plToken) return 'stale';
+      if (attempt === 0 && allowRetry) { msg.textContent = 'Getting video from your Mac… (retrying)'; continue; }
+    }
+  }
+  return 'retry';
+}
+async function playStreams(j, label, id, start, my, msg, secs) {
+  const v = $('#vid'), a = $('#aud');
+  const st = pickStream(j); st.source = label; state.streamInfo = st;
+  bindAudioSync();
+  resetMedia();
+  setMode('native');
+  v.crossOrigin = 'anonymous'; a.crossOrigin = 'anonymous';
+  v.src = st.url; if (st.audio) a.src = st.audio;
+  await waitMeta(v, 25000);
+  if (my !== plToken) return;
+  if (start) v.currentTime = start;
+  state.lastSeek = start || 0;
+  state.source = label;
+  msg.textContent = (start ? `Loaded. Starts at ${fmt(start)}. ` : 'Loaded. ') + `Player: ${label} (${v.videoWidth}×${v.videoHeight}${secs ? ', ' + secs() + 's' : ''}).`;
 }
 function hasVideo() { return !!(state.vid || state.local); }
 async function loadFile(file) {

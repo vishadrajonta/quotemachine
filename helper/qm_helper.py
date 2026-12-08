@@ -62,13 +62,18 @@ def extract(video_id):
         return ydl.extract_info('https://www.youtube.com/watch?v=' + video_id, download=False)
 
 
-def get_info(video_id, force=False):
+def get_info(video_id, force=False, newer_than=None):
+    """One yt-dlp extraction per video at a time (lock) and cached for CACHE_TTL.
+    force=True re-extracts, unless another thread already refreshed the entry after `newer_than`."""
     with _locks_guard:
         lock = _locks.setdefault(video_id, threading.Lock())
-    with lock:                                  # one extraction per video at a time
+    with lock:
         hit = _cache.get(video_id)
-        if hit and not force and time.time() - hit[0] < CACHE_TTL:
-            return hit[1]
+        if hit and time.time() - hit[0] < CACHE_TTL:
+            if not force:
+                return hit[1]
+            if newer_than is not None and hit[0] > newer_than:
+                return hit[1]                   # someone else just refreshed it
         log('extracting', video_id, '…')
         t0 = time.time()
         info = extract(video_id)
@@ -221,8 +226,20 @@ class Handler(BaseHTTPRequestHandler):
     server_version = 'qm_helper/' + VERSION
 
     def log_message(self, fmt, *args):
-        if CONFIG['verbose']:
-            log(self.address_string(), fmt % args)
+        pass
+
+    def log_request(self, code='-', size='-'):
+        if self.path.startswith('/stream') and not CONFIG['verbose']:
+            return                                  # streams are chatty; log them only with --verbose
+        try:
+            dt = time.time() - self._t0
+        except AttributeError:
+            dt = 0
+        log('%s -> %s (%.1fs)' % (self.path[:120], code, dt))
+
+    def handle_one_request(self):
+        self._t0 = time.time()
+        super().handle_one_request()
 
     # -- helpers
     def cors(self):
@@ -318,14 +335,25 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Range', 'bytes */%d' % total); self.send_header('Content-Length', '0'); self.end_headers()
 
     def open_up(self, vid, itag, start, end, state):
-        """Open an upstream byte range. On 403/404/410 re-extract once (expired URL) and retry."""
-        for attempt in range(2):
+        """Open an upstream byte range.
+        YouTube sometimes answers 403 for a while on a perfectly valid URL, so first retry the same URL a few times
+        with a short pause. Only then re-extract (once), and only if no other request refreshed it in the meantime."""
+        last = None
+        for attempt in range(4):
+            t_before = time.time()
             try:
                 return upstream_open(state['fmt']['url'], state['hdrs'], start, end)
             except urllib.error.HTTPError as e:
-                if attempt == 0 and e.code in (403, 404, 410):
+                last = e
+                if e.code not in (403, 404, 410, 429, 500, 502, 503):
+                    raise
+                if attempt < 2:
+                    log('upstream', e.code, 'for', vid, itag, '- retrying same url')
+                    time.sleep(0.4 * (attempt + 1))
+                    continue
+                if attempt == 2:
                     log('upstream', e.code, 'for', vid, itag, '- refreshing')
-                    info = get_info(vid, force=True)
+                    info = get_info(vid, force=True, newer_than=t_before)
                     f = find_format(info, itag)
                     if not f:
                         raise
@@ -333,7 +361,7 @@ class Handler(BaseHTTPRequestHandler):
                     state['hdrs'] = dict(f.get('http_headers') or {})
                     state['hdrs'].setdefault('User-Agent', UA)
                     continue
-                raise
+        raise last
 
     def stream(self, q):
         vid = (q.get('id') or [''])[0]
