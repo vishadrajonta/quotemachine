@@ -231,7 +231,7 @@ async function loadFile(file) {
   if (!file || !/^video\//.test(file.type || '') && !/\.(mp4|m4v|mov|webm|mkv)$/i.test(file.name || '')) { msg.textContent = 'That does not look like a video file (try .mp4).'; msg.className = 'msg err'; return; }
   const my = ++plToken, v = $('#vid');
   resetMedia();
-  state.local = true; state.fileName = file.name;
+  state.local = true; state.demo = false; state.fileName = file.name;
   $('#videowrap').hidden = false;
   setMode('native');
   state.blobUrl = URL.createObjectURL(file);
@@ -250,6 +250,36 @@ async function loadFile(file) {
   }
   updateCredit();
 }
+/* ---------- built-in demo clip (no helper, works on any computer) ---------- */
+const DEMO = { video: 'demo/clip.mp4', vtt: 'demo/clip.vtt', name: 'demo clip', title: 'Zohran Mamdani | This Past Weekend w/ Theo Von #687', id: 'nJ5V3pk6PEA', from: 398 };
+async function loadDemo() {
+  const msg = $('#urlmsg'), v = $('#vid'), tmsg = $('#trmsg'), ta = $('#transcript');
+  msg.className = 'msg';
+  const my = ++plToken, tmy = ++trToken;
+  clearInterval(helperWatch);
+  resetMedia();
+  state.vid = null; state.local = true; state.demo = true; state.fileName = DEMO.name; state.startSec = 0; state.lastSeek = 0;
+  $('#videowrap').hidden = false;
+  setMode('native');
+  v.removeAttribute('crossorigin'); $('#aud').removeAttribute('src');
+  v.src = DEMO.video;
+  msg.textContent = 'Loading demo…';
+  tmsg.className = 'msg'; tmsg.textContent = 'Loading demo transcript…';
+  updateCredit();
+  const vp = waitMeta(v, 30000).then(() => {
+    if (my !== plToken) return;
+    state.source = 'demo clip';
+    msg.textContent = `Loaded demo clip (${v.videoWidth}×${v.videoHeight}, ${fmt(v.duration)}). Pause on a moment, then hit Screenshot frame.`;
+  }).catch(() => { if (my !== plToken) return; msg.textContent = 'Could not load the demo clip. Check your connection and try again.'; msg.className = 'msg err'; });
+  const tp = fetchT(DEMO.vtt, 20000, false).then(vtt => {
+    if (tmy !== trToken) return;
+    const segs = vttToTranscript(vtt);
+    ta.value = toText(segs); autoFilled = true;
+    renderTranscriptView(); $('#tredit').open = false;
+    tmsg.textContent = `Transcript loaded (${segs.length} lines)`;
+  }).catch(() => { if (tmy !== trToken) return; tmsg.textContent = 'Could not load the demo transcript.'; tmsg.className = 'msg err'; });
+  await Promise.all([vp, tp]);
+}
 function loadVideo() {
   const msg = $('#urlmsg');
   msg.className = 'msg';
@@ -257,7 +287,7 @@ function loadVideo() {
   if (!p) { msg.textContent = 'That does not look like a YouTube link.'; msg.className = 'msg err'; return; }
   const typed = parseTime($('#start').value);
   if ($('#start').value.trim() && typed == null) { msg.textContent = 'Could not read that start time. Try 12:34 or 1:02:03.'; msg.className = 'msg err'; return; }
-  state.vid = p.id; state.local = false;
+  state.vid = p.id; state.local = false; state.demo = false;
   state.startSec = typed != null ? typed : p.t;
   state.url = `https://youtu.be/${p.id}` + (state.startSec ? `?t=${state.startSec}` : '');
   $('#videowrap').hidden = false;
@@ -853,6 +883,11 @@ async function downloadAll() {
 /* ---------- footer ---------- */
 function updateCredit() {
   const c = $('#credit'); c.textContent = '';
+  if (state.demo) {
+    const link = `https://www.youtube.com/watch?v=${DEMO.id}&t=${DEMO.from}s`;
+    c.append('Source: demo clip from ', el('a', { href: link, target: '_blank', rel: 'noopener', textContent: DEMO.title }), ' (starts at ' + fmt(DEMO.from) + ', timestamps below are clip time)');
+    return;
+  }
   if (!state.vid) { c.textContent = state.local ? 'Source: ' + (state.fileName || 'local video file') : 'Source: none yet'; return; }
   const link = `https://www.youtube.com/watch?v=${state.vid}` + (state.startSec ? `&t=${state.startSec}s` : '');
   c.append('Source: ', el('a', { href: link, target: '_blank', rel: 'noopener', textContent: link }));
@@ -866,6 +901,7 @@ function init() {
   const nm = $('#name').textContent; document.title = nm;
   buildSlots(); buildOuts(); writeStyle(DEFAULTS);
   $('#load').onclick = loadVideo;
+  $('#demo').onclick = loadDemo;
   $('#vfile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) loadFile(f); };
   const s1 = $('#s1');
   ['dragenter', 'dragover'].forEach(ev => s1.addEventListener(ev, e => { e.preventDefault(); s1.classList.add('over'); }));
@@ -899,7 +935,7 @@ function init() {
   $('#modeBtn').onclick = () => { if (!state.vid) return; if (state.mode === 'native') switchToIframe('YouTube player (your choice).'); else startPlayer(state.vid, Math.floor(state.lastSeek || state.startSec || 0) || null); };
   setMode('native');
   render(); updateCredit();
-  window.__qm = { probeHelper, loadFile, pickStream, switchToIframe, vttToTranscript, toText, parseTranscript, buildChunks, parseYT, parseTime, applyCase, state };
+  window.__qm = { loadDemo, probeHelper, loadFile, pickStream, switchToIframe, vttToTranscript, toText, parseTranscript, buildChunks, parseYT, parseTime, applyCase, state };
 }
 init();
 })();
