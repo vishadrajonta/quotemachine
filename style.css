@@ -96,3 +96,17 @@ a{color:inherit}
 .video video{position:absolute;inset:0;width:100%;height:100%;background:#000}
 .video [hidden]{display:none!important}
 [hidden]{display:none!important}
+
+/* transcript view */
+.trview{position:relative;list-style:none;margin:8px 0 0;padding:0;max-height:380px;overflow-y:auto;border:2px solid var(--b);background:var(--w)}
+.trview li{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:start;padding:5px 8px;border-bottom:1px solid #ddd;cursor:pointer}
+.trview li:last-child{border-bottom:0}
+.trview li:hover{background:#f2f2f2}
+.trview li.now{background:#000;color:#fff}
+.trview li.now .tts{color:#fff;border-color:#fff}
+.trview .tts{font:inherit;font-weight:700;padding:0 6px;border:1px solid var(--b);background:transparent;color:inherit;cursor:pointer;min-width:58px;text-align:center}
+.trview .ttxt{padding-top:1px}
+.trview .tocap{font:inherit;font-size:13px;padding:1px 8px;border:1px solid var(--b);background:transparent;color:inherit;cursor:pointer;white-space:nowrap}
+.trview li.now .tocap{border-color:#fff}
+#tredit{margin-top:10px}
+#tredit summary{cursor:pointer;font-weight:700;padding:4px 0}

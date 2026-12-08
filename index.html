@@ -48,7 +48,12 @@
   <h2><span>2</span> Transcript</h2>
   <p class="nudge">Check if the video has a transcript. On YouTube, click <b>...more</b> under the video, then <b>Show transcript</b>, and copy it all.</p>
   <p id="trmsg" class="msg" aria-live="polite"></p>
-  <textarea id="transcript" rows="8" placeholder="paste transcript here (timestamps optional)"></textarea>
+  <ol id="trview" class="trview" hidden></ol>
+  <p id="trviewmsg" class="small" hidden></p>
+  <details id="tredit" open>
+    <summary>Edit / paste transcript</summary>
+    <textarea id="transcript" rows="8" placeholder="paste transcript here (timestamps optional)"></textarea>
+  </details>
   <!-- Find me quotes: disabled for now (bring back by uncommenting; also see app.js)
   <div class="row">
     <button id="find">Find me quotes</button>

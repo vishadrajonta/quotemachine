@@ -297,6 +297,61 @@ function useQuote(c) {
   $('#slots').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
+/* ---------- step 2c: readable transcript view (click a line to jump, → caption) ---------- */
+let trViewTimer = 0, trNowIdx = -1;
+function renderTranscriptView() {
+  clearTimeout(trViewTimer);
+  const view = $('#trview'), note = $('#trviewmsg');
+  const segs = parseTranscript($('#transcript').value);
+  state.trLines = segs; trNowIdx = -1;
+  view.textContent = '';
+  view.hidden = !segs.length; note.hidden = true;
+  const frag = document.createDocumentFragment();
+  segs.forEach((sg, i) => {
+    const li = el('li'); li.dataset.i = i;
+    const ts = el('button', { type: 'button', className: 'tts', textContent: sg.t != null ? fmt(sg.t) : '–', title: sg.t != null ? 'Jump to this moment' : 'No timestamp' });
+    if (sg.t == null) ts.disabled = true;
+    const tx = el('span', { className: 'ttxt', textContent: sg.text });
+    const add = el('button', { type: 'button', className: 'tocap', textContent: '→ caption', title: 'Put this line in the next empty caption box' });
+    add.onclick = e => { e.stopPropagation(); addLineToCaption(sg.text, sg.t); };
+    li.onclick = () => { if (sg.t != null) jumpTo(sg.t); };
+    li.append(ts, tx, add); frag.append(li);
+  });
+  view.append(frag);
+}
+function scheduleTranscriptView() { clearTimeout(trViewTimer); trViewTimer = setTimeout(renderTranscriptView, 250); }
+function jumpTo(sec) {
+  if (!state.vid) { $('#trmsg').textContent = 'Load a video in step 1 first.'; $('#trmsg').className = 'msg err'; return; }
+  seek(sec);
+}
+function addLineToCaption(text, t) {
+  let i = state.slots.findIndex(s => !s.text.trim());
+  const note = $('#trviewmsg'); note.hidden = false;
+  if (i < 0) { note.textContent = 'All 3 caption boxes are full. Clear one to add this line.'; return; }
+  state.slots[i].text = text; state.slots[i].ts = t != null ? t : null;
+  syncSlots(); render(); updateCredit();
+  note.textContent = `Added to caption ${i + 1}.`;
+}
+function followTranscript() {
+  const v = $('#vid');
+  if (state.mode !== 'native' || !state.trLines || !state.trLines.length) return;
+  const t = v.currentTime; let idx = -1;
+  for (let i = 0; i < state.trLines.length; i++) { const lt = state.trLines[i].t; if (lt != null && lt <= t + 0.2) idx = i; else if (lt != null && lt > t) break; }
+  if (idx === trNowIdx) return;
+  const view = $('#trview');
+  if (trNowIdx >= 0 && view.children[trNowIdx]) view.children[trNowIdx].classList.remove('now');
+  trNowIdx = idx;
+  const li = idx >= 0 ? view.children[idx] : null;
+  if (!li) return;
+  li.classList.add('now');
+  // keep the current line in view inside the list (only if the list itself is on screen)
+  const vr = view.getBoundingClientRect();
+  if (vr.bottom > 0 && vr.top < window.innerHeight) {
+    const top = li.getBoundingClientRect().top - vr.top + view.scrollTop;
+    if (top < view.scrollTop || top + li.offsetHeight > view.scrollTop + view.clientHeight) view.scrollTop = top - view.clientHeight / 2;
+  }
+}
+
 /* ---------- step 2b: auto transcript (public Invidious instances, CORS) ---------- */
 // YouTube itself blocks browser fetches (CORS + PO token), so we ask public Invidious
 // instances that send CORS headers. They come and go; the list is discovered at runtime too.
@@ -386,6 +441,7 @@ async function autoTranscript(id) {
   if (my !== trToken) return;
   if (!result) { msg.textContent = 'No transcript found automatically, paste it below.'; msg.className = 'msg err'; return; }
   ta.value = toText(result); autoFilled = true;
+  renderTranscriptView(); $('#tredit').open = false;
   msg.textContent = `Transcript loaded (${result.length} lines)`;
   // findQuotes(); // Find me quotes: disabled for now
 }
@@ -691,6 +747,10 @@ function init() {
   const nm = $('#name').textContent; document.title = nm;
   buildSlots(); buildOuts(); writeStyle(DEFAULTS);
   $('#load').onclick = loadVideo;
+  $('#vid').addEventListener('timeupdate', followTranscript);
+  $('#vid').addEventListener('seeked', followTranscript);
+  $('#transcript').addEventListener('input', scheduleTranscriptView);
+  renderTranscriptView();
   $('#url').addEventListener('keydown', e => { if (e.key === 'Enter') loadVideo(); });
   $('#start').addEventListener('keydown', e => { if (e.key === 'Enter') loadVideo(); });
   // $('#find').onclick = findQuotes; // Find me quotes: disabled for now
