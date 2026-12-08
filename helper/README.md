@@ -6,7 +6,7 @@ A tiny local server that plays the same role as the public Invidious instance, b
 
 ## Setup (3 lines, Mac, once)
 ```
-brew install yt-dlp deno        # or: pip3 install -U yt-dlp   (deno is needed for YouTube's JS challenge)
+brew install yt-dlp deno        # or: pip3 install -U "yt-dlp[default]"   (deno is needed for YouTube's JS challenge)
 cd quotemachine/helper          # or wherever qm_helper.py is
 python3 qm_helper.py            # leave this window open
 ```
@@ -22,7 +22,7 @@ python3 qm_helper.py --port 8765                       # default port (the site 
 python3 qm_helper.py --cookies-from-browser chrome     # only if YouTube says "Sign in to confirm you're not a bot"
 python3 qm_helper.py --verbose
 ```
-Update yt-dlp when something stops working: `brew upgrade yt-dlp` or `pip3 install -U yt-dlp`.
+Update yt-dlp when something stops working: `brew upgrade yt-dlp` or `pip3 install -U "yt-dlp[default]"`.
 
 ## What it serves (http://localhost:8765)
 | route | |

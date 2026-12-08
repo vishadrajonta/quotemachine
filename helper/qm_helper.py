@@ -16,7 +16,7 @@ Endpoints (same JSON shape the site already reads from Invidious):
     GET /api/v1/captions/ID/vtt?lang=en&auto=1  -> WebVTT
     GET /stream?id=ID&itag=N      -> bytes relayed from YouTube, Range / 206 supported
 
-Needs: Python 3.8+ and yt-dlp (`pip install -U yt-dlp` or `brew install yt-dlp deno`).
+Needs: Python 3.8+ and yt-dlp (`pip install -U "yt-dlp[default]"` or `brew install yt-dlp deno`).
 Everything else is the standard library. Only listens on 127.0.0.1.
 """
 import argparse
@@ -53,7 +53,7 @@ def extract(video_id):
     try:
         import yt_dlp
     except ImportError:
-        raise RuntimeError('yt-dlp is not installed. Run: pip install -U yt-dlp   (or: brew install yt-dlp deno)')
+        raise RuntimeError('yt-dlp is not installed. Run: pip install -U "yt-dlp[default]"   (or: brew install yt-dlp deno)')
     opts = {'quiet': True, 'no_warnings': not CONFIG['verbose'], 'skip_download': True,
             'noplaylist': True, 'socket_timeout': 20}
     if CONFIG['cookies_from_browser']:
@@ -110,14 +110,22 @@ def to_invidious(info, base):
             ctype = 'video/%s; codecs="%s, %s"' % ('webm' if f.get('ext') == 'webm' else 'mp4', f.get('vcodec'), f.get('acodec'))
             combined.append({'url': url, 'itag': itag, 'type': ctype,
                              'container': f.get('ext'), 'size': '%sx%s' % (w or 0, h or 0),
-                             'qualityLabel': '%sp' % h if h else '', 'bitrate': str(int((f.get('tbr') or 0) * 1000))})
+                             'qualityLabel': '%sp' % h if h else '', 'bitrate': str(int((f.get('tbr') or 0) * 1000)),
+                             '_pref': f.get('language_preference') or 0})
         elif v:
             adaptive.append({'url': url, 'itag': itag, 'type': _mime(f, 'video'), 'container': f.get('ext'),
                              'size': '%sx%s' % (w or 0, h or 0), 'qualityLabel': '%sp' % h if h else '',
                              'fps': f.get('fps'), 'bitrate': str(int((f.get('tbr') or 0) * 1000))})
         elif a:
             adaptive.append({'url': url, 'itag': itag, 'type': _mime(f, 'audio'), 'container': f.get('ext'),
-                             'bitrate': str(int((f.get('abr') or f.get('tbr') or 0) * 1000))})
+                             'bitrate': str(int((f.get('abr') or f.get('tbr') or 0) * 1000)),
+                             'original': (f.get('language_preference') or 0) > 0 or f.get('language') is None,
+                             'language': f.get('language')})
+    # dubbed combined streams (e.g. itag 18 in Arabic): keep the original language if any stream is marked original
+    if any(c['_pref'] > 0 for c in combined):
+        combined = [c for c in combined if c['_pref'] > 0]
+    for c in combined:
+        del c['_pref']
     return {'videoId': vid, 'title': info.get('title') or '', 'lengthSeconds': int(info.get('duration') or 0),
             'author': info.get('uploader') or info.get('channel') or '',
             'adaptiveFormats': adaptive, 'formatStreams': combined, 'source': 'qm_helper'}
@@ -131,10 +139,20 @@ def find_format(info, itag):
 
 
 # ------------------------------------------------------------------ captions
+def original_lang(info):
+    """Language of the original audio track (yt-dlp marks it language_preference 10). info['language'] can be a dub."""
+    best = None
+    for f in info.get('formats') or []:
+        if f.get('language') and (f.get('language_preference') or 0) > 0 and _has(f.get('acodec')):
+            if best is None or f['language_preference'] > best[0]:
+                best = (f['language_preference'], f['language'])
+    return (best[1] if best else (info.get('language') or '')).split('-')[0]
+
+
 def caption_tracks(info):
-    """[(label, lang, auto, entry)] for English plus the video's own language only (the full auto list is huge)."""
+    """[(label, lang, auto, entry)] for English plus the video's original language only (the full auto list is huge)."""
     out = []
-    own = (info.get('language') or '').split('-')[0]
+    own = original_lang(info)
     def want(lang):
         base = lang.split('-')[0]
         return base == 'en' or (own and base == own) or lang.endswith('-orig')
@@ -429,7 +447,7 @@ def main(argv=None):
     CONFIG['cookies_from_browser'] = a.cookies_from_browser
     CONFIG['verbose'] = a.verbose
     if _ytdlp_version() is None:
-        print('yt-dlp is not installed. Run: pip install -U yt-dlp   (or: brew install yt-dlp deno)', file=sys.stderr)
+        print('yt-dlp is not installed. Run: pip install -U "yt-dlp[default]"   (or: brew install yt-dlp deno)', file=sys.stderr)
         sys.exit(1)
     try:
         srv = make_server(a.port)

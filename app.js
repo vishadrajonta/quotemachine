@@ -82,7 +82,7 @@ function pickStream(j) {
     .map(f => ({ f, h: parseInt((f.size || '0x0').split('x')[1]) || 0, mp4: /mp4/.test(f.type) ? 1 : 0 }))
     .filter(x => x.h && x.h <= 1080).sort((p, q) => q.h - p.h || q.mp4 - p.mp4);
   const au = (j.adaptiveFormats || []).filter(f => /^audio\//.test(f.type) && f.url && (a.canPlayType(f.type) !== ''))
-    .sort((p, q) => (/mp4/.test(q.type) ? 1 : 0) - (/mp4/.test(p.type) ? 1 : 0) || (+q.bitrate || 0) - (+p.bitrate || 0));
+    .sort((p, q) => (q.original ? 1 : 0) - (p.original ? 1 : 0) || (/mp4/.test(q.type) ? 1 : 0) - (/mp4/.test(p.type) ? 1 : 0) || (+q.bitrate || 0) - (+p.bitrate || 0));
   const comb = (j.formatStreams || []).filter(f => f.url && can(f.type)).sort((p, q) => (parseInt(q.itag) === 22) - (parseInt(p.itag) === 22) || (parseInt((q.size || '0x0').split('x')[1]) || 0) - (parseInt((p.size || '0x0').split('x')[1]) || 0));
   if (ad.length && (ad[0].h >= 720 || !comb.length)) {
     const best = ad[0], aud = au[0] ? au[0].url : null;
