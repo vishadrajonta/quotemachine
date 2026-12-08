@@ -30,13 +30,19 @@
   <p id="urlmsg" class="msg"></p>
   <div id="videowrap" hidden>
     <div class="video"><iframe id="player" title="video" allow="accelerometer; autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>
-    <p class="small">Click any timestamp below to jump here. Pause, screenshot, upload.</p>
+    <div class="row">
+      <button id="shot" type="button">Screenshot frame</button>
+      <label class="inl"><input id="hidectl" type="checkbox" checked> Hide player controls</label>
+      <span id="shotmsg" class="msg"></span>
+    </div>
+    <p class="small">Pause on the moment, then hit Screenshot. Move the mouse off the video first. Click any timestamp below to jump here.</p>
   </div>
 </section>
 
 <section id="s2">
   <h2><span>2</span> Transcript</h2>
   <p class="nudge">Check if the video has a transcript. On YouTube, click <b>...more</b> under the video, then <b>Show transcript</b>, and copy it all.</p>
+  <p id="trmsg" class="msg" aria-live="polite"></p>
   <textarea id="transcript" rows="8" placeholder="paste transcript here (timestamps optional)"></textarea>
   <div class="row">
     <button id="find">Find me quotes</button>
@@ -54,7 +60,9 @@
 
 <section id="s4">
   <h2><span>4</span> Caption style</h2>
-  <div class="ctls">
+  <div class="stylegrid">
+    <div class="ctlcol">
+      <div class="ctls">
     <label>Font
       <select id="c-font" class="ctl">
         <option value="inter">Inter</option>
@@ -101,6 +109,12 @@
     <button id="reset" class="ghost">Reset look</button>
   </div>
   <p class="small">Crop-safe = whole caption stays inside the center square and the 16:9 center crop, and out of the bottom 15%. X crops multi-image posts that way.</p>
+</div>
+    <aside class="prev">
+      <div class="pvbox"><div class="cv"><canvas id="pv" width="960" height="540"></canvas></div></div>
+      <p id="pvinfo" class="small">Live preview</p>
+    </aside>
+  </div>
 </section>
 
 <section id="s5">
