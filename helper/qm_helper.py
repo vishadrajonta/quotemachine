@@ -155,29 +155,40 @@ def caption_tracks(info):
     own = original_lang(info)
     def want(lang):
         base = lang.split('-')[0]
-        return base == 'en' or (own and base == own) or lang.endswith('-orig')
+        return base == 'en' or (bool(own) and base == own)
     for auto, key in ((False, 'subtitles'), (True, 'automatic_captions')):
         for lang, entries in (info.get(key) or {}).items():
             if not want(lang):
                 continue
-            vtt = next((e for e in entries if e.get('ext') == 'vtt' and e.get('url')), None)
-            if vtt:
-                out.append(('%s%s' % (lang, ' (auto-generated)' if auto else ''), lang, auto, vtt))
+            vtts = [e for e in entries if e.get('ext') == 'vtt' and e.get('url')]
+            # yt-dlp lists auto-TRANSLATIONS (tlang=...) under the same language key; those get 429. Prefer the untranslated track.
+            vtts.sort(key=lambda e: 'tlang=' in e['url'])
+            if vtts:
+                out.append(('%s%s' % (lang, ' (auto-generated)' if auto else ''), lang, auto, vtts))
     out.sort(key=lambda t: (t[2], not t[1].startswith('en')))   # manual first, English first
     return out
 
 
-def fetch_text(url, tries=3):
+_CAP_CACHE = {}
+
+
+def fetch_text(url, tries=5):
+    hit = _CAP_CACHE.get(url)
+    if hit and time.time() - hit[0] < CACHE_TTL:
+        return hit[1]
     last = None
     for n in range(tries):
         try:
             req = urllib.request.Request(url, headers={'User-Agent': UA, 'Accept-Language': 'en-US,en;q=0.9'})
             with urllib.request.urlopen(req, timeout=25) as r:
-                return r.read().decode('utf-8', 'replace')
+                text = r.read().decode('utf-8', 'replace')
+                _CAP_CACHE[url] = (time.time(), text)
+                return text
         except urllib.error.HTTPError as e:
             last = e
             if e.code == 429:
-                time.sleep(1.5 * (n + 1))
+                ra = e.headers.get('Retry-After') if e.headers else None
+                time.sleep(min(float(ra), 8) if ra and ra.replace('.', '').isdigit() else 2.0 * (n + 1))
             else:
                 break
         except Exception as e:      # noqa
@@ -291,9 +302,15 @@ class Handler(BaseHTTPRequestHandler):
         info = get_info(vid)
         lang = (q.get('lang') or ['en'])[0]
         auto = (q.get('auto') or ['0'])[0] == '1'
-        for lab, l, a, entry in caption_tracks(info):
+        for lab, l, a, entries in caption_tracks(info):
             if l == lang and a == auto:
-                return self.send_body(200, fetch_text(entry['url']), 'text/vtt; charset=utf-8')
+                last = None
+                for entry in entries[:3]:            # untranslated first, then fallbacks
+                    try:
+                        return self.send_body(200, fetch_text(entry['url']), 'text/vtt; charset=utf-8')
+                    except Exception as e:           # noqa  (429 etc.)
+                        last = e
+                return self.err(502, 'captions unavailable: %s' % last)
         self.err(404, 'no such caption track')
 
     def reply_416(self, total):
