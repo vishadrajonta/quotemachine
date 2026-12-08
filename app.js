@@ -1,0 +1,455 @@
+(() => {
+'use strict';
+const $ = (s, r = document) => r.querySelector(s);
+const el = (tag, props = {}, ...kids) => { const e = document.createElement(tag); Object.assign(e, props); kids.forEach(k => e.append(k)); return e; };
+
+/* ---------- state ---------- */
+const state = {
+  vid: null, startSec: null, url: '',
+  slots: [0, 1, 2].map(() => ({ text: '', ts: null, img: null, name: '' })),
+  cands: [], useCursor: 0, canvases: [null, null, null],
+};
+
+/* ---------- time helpers ---------- */
+function parseTime(s) {
+  if (s == null) return null;
+  s = String(s).trim();
+  if (!s) return null;
+  let m;
+  if ((m = s.match(/^(?:(\d+):)?(\d{1,2}):(\d{2})$/))) return (+(m[1] || 0)) * 3600 + (+m[2]) * 60 + (+m[3]);
+  if (/^\d+$/.test(s)) return +s;
+  if ((m = s.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/i))) return (+(m[1] || 0)) * 3600 + (+(m[2] || 0)) * 60 + (+(m[3] || 0));
+  return null;
+}
+function fmt(sec) {
+  if (sec == null) return '';
+  sec = Math.round(sec);
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+}
+function parseYT(input) {
+  input = (input || '').trim();
+  if (!input) return null;
+  let u;
+  try { u = new URL(/^https?:\/\//i.test(input) ? input : 'https://' + input); } catch { return null; }
+  const host = u.hostname.replace(/^(www|m)\./, '');
+  let id = null;
+  if (host === 'youtu.be') id = u.pathname.slice(1).split('/')[0];
+  else if (host.endsWith('youtube.com') || host.endsWith('youtube-nocookie.com')) {
+    if (u.pathname === '/watch') id = u.searchParams.get('v');
+    else { const m = u.pathname.match(/^\/(embed|shorts|live|v)\/([\w-]{11})/); if (m) id = m[2]; }
+  }
+  if (!id || !/^[\w-]{11}$/.test(id)) return null;
+  const t = u.searchParams.get('t') || u.searchParams.get('start') || (u.hash.match(/t=([^&]+)/) || [])[1];
+  return { id, t: parseTime(t) };
+}
+
+/* ---------- step 1: video ---------- */
+function embed(sec, autoplay) {
+  const q = [];
+  if (sec) q.push('start=' + sec);
+  if (autoplay) q.push('autoplay=1');
+  q.push('rel=0');
+  $('#player').src = `https://www.youtube-nocookie.com/embed/${state.vid}?${q.join('&')}`;
+}
+function loadVideo() {
+  const msg = $('#urlmsg');
+  msg.className = 'msg';
+  const p = parseYT($('#url').value);
+  if (!p) { msg.textContent = 'That does not look like a YouTube link.'; msg.className = 'msg err'; return; }
+  const typed = parseTime($('#start').value);
+  if ($('#start').value.trim() && typed == null) { msg.textContent = 'Could not read that start time. Try 12:34 or 1:02:03.'; msg.className = 'msg err'; return; }
+  state.vid = p.id;
+  state.startSec = typed != null ? typed : p.t;
+  state.url = `https://youtu.be/${p.id}` + (state.startSec ? `?t=${state.startSec}` : '');
+  embed(state.startSec, false);
+  $('#videowrap').hidden = false;
+  msg.textContent = state.startSec ? `Loaded. Starts at ${fmt(state.startSec)}.` : 'Loaded.';
+  updateCredit();
+}
+function seek(sec) {
+  if (!state.vid) { $('#urlmsg').textContent = 'Load a video in step 1 first.'; $('#urlmsg').className = 'msg err'; $('#s1').scrollIntoView({ behavior: 'smooth' }); return; }
+  embed(sec, true);
+  $('#videowrap').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+/* ---------- step 2: transcript parsing ---------- */
+const TS_RE = /^[\[(]?((?:\d{1,2}:)?\d{1,2}:\d{2})[\])]?\s*(.*)$/;
+const NOISE = /^(transcript|search in video|in this video|chapters?|english.*|follow along using the transcript\.?|show transcript|sync to video time|\d+ (hours?|minutes?|seconds?)(,? ?(and )?\d+ (minutes?|seconds?))*)$/i;
+function cleanText(t) {
+  return t.replace(/\[[^\]]*\]/g, ' ').replace(/[♪♫]/g, ' ').replace(/^\s*>>\s*/, '').replace(/\s+>>\s+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function parseTranscript(raw) {
+  const lines = raw.replace(/\r/g, '').split('\n').map(l => l.trim()).filter(l => l && !NOISE.test(l));
+  const segs = []; let pending = null, hasTs = false;
+  for (const line of lines) {
+    const m = line.match(TS_RE);
+    if (m) {
+      hasTs = true;
+      const t = parseTime(m[1]), rest = cleanText(m[2]);
+      if (rest) { segs.push({ t, text: rest }); pending = null; } else pending = t;
+    } else {
+      const txt = cleanText(line);
+      if (!txt) continue;
+      if (pending != null) { segs.push({ t: pending, text: txt }); pending = null; }
+      else if (segs.length && hasTs) segs[segs.length - 1].text += ' ' + txt;
+      else segs.push({ t: null, text: txt });
+    }
+  }
+  return segs;
+}
+function splitLong(text, t, out) {
+  const words = text.split(/\s+/); let cur = [];
+  for (const w of words) {
+    cur.push(w);
+    if (cur.join(' ').length >= 100) { out.push({ t, text: cur.join(' ') }); cur = []; }
+  }
+  if (cur.length) { if (out.length && cur.join(' ').length < 25 && out[out.length - 1].t === t) out[out.length - 1].text += ' ' + cur.join(' '); else out.push({ t, text: cur.join(' ') }); }
+}
+function buildChunks(segs) {
+  const out = []; let cur = null;
+  const flush = () => { if (cur && cur.text.trim()) { if (cur.text.length > 150) splitLong(cur.text, cur.t, out); else out.push(cur); } cur = null; };
+  for (const s of segs) {
+    if (s.t == null) {
+      flush();
+      const parts = s.text.match(/[^.!?]+[.!?]*["')\]]*\s*/g) || [s.text];
+      for (let p of parts) { p = p.trim(); if (!p) continue; if (p.length > 150) splitLong(p, null, out); else out.push({ t: null, text: p }); }
+      continue;
+    }
+    if (!cur) cur = { t: s.t, text: s.text }; else cur.text += ' ' + s.text;
+    if (/[.!?]["')\]]*$/.test(cur.text) || cur.text.length >= 38) flush();
+  }
+  flush();
+  return out;
+}
+
+/* ---------- step 2: scoring ---------- */
+const PROFANE = /\b(fuck\w*|shit\w*|bullshit|goddamn\w*|damn\w*|ass(?:hole|es)?|bitch\w*|crap\w*|bastard\w*|piss\w*|dick\w*|motherfuck\w*|hell|wtf)\b/gi;
+const STRONG = /\b(never|always|nothing|nobody|everybody|everything|hate|love|crazy|insane|stupid|idiot|worst|best|kill|die|dead|god|swear|honest|literally|actually|no idea|midget)\b/gi;
+const STOP = new Set('i you he she it we they the a an and or but so to of in on at is are was were be been do does did dont don\'t not no that this just like yeah um uh oh know my your me what with for if'.split(' '));
+function scoreChunk(c, startSec) {
+  const text = c.text, words = text.toLowerCase().replace(/[^\w'\s]/g, '').split(/\s+/).filter(Boolean);
+  const n = words.length; let score = 0; const why = [];
+  if (n >= 4 && n <= 16) score += 2; else if (n <= 3) score -= 2; else if (n > 25) score -= 2;
+  if (n >= 4 && n <= 10) { score += 1; why.push('short'); }
+  const prof = (text.match(PROFANE) || []).length;
+  if (prof) { score += Math.min(6, prof * 3); why.push('strong language'); }
+  const strong = (text.match(STRONG) || []).length;
+  if (strong) { score += Math.min(3, strong); why.push('strong words'); }
+  // repetition: repeated trigram / bigram (not all filler) / content word x3
+  let rep = 0;
+  for (const k of [3, 2]) {
+    const seen = new Map();
+    for (let i = 0; i + k <= n; i++) {
+      const g = words.slice(i, i + k);
+      if (k === 2 && g.every(w => STOP.has(w))) continue;
+      const key = g.join(' ');
+      seen.set(key, (seen.get(key) || 0) + 1);
+    }
+    for (const v of seen.values()) if (v >= 2) rep = Math.max(rep, k === 3 ? 3 : 2);
+    if (rep) break;
+  }
+  const cnt = {};
+  words.forEach(w => { if (!STOP.has(w) && w.length > 2) cnt[w] = (cnt[w] || 0) + 1; });
+  if (Object.values(cnt).some(v => v >= 3)) rep = Math.max(rep, 2);
+  if (rep) { score += rep; why.push('repetition'); }
+  if (/\?/.test(text)) { score += 2; why.push('question'); }
+  else if (/^(what|why|how|who|where|do you|did you|are you|is it|can you|would you)\b/i.test(text)) { score += 1; why.push('question'); }
+  if (/!/.test(text)) { score += 2; why.push('exclamation'); }
+  if (startSec != null && c.t != null) {
+    const d = Math.abs(c.t - startSec);
+    if (d <= 30) { score += 4; why.push('at your timestamp'); }
+    else if (d <= 90) { score += 2.5; why.push('near your timestamp'); }
+    else if (d <= 240) { score += 1; why.push('near your timestamp'); }
+  }
+  return { score, why };
+}
+function findQuotes() {
+  const raw = $('#transcript').value;
+  const msg = $('#findmsg'); msg.className = 'msg';
+  if (!raw.trim()) { msg.textContent = 'Paste a transcript first.'; msg.className = 'msg err'; return; }
+  const chunks = buildChunks(parseTranscript(raw));
+  state.chunks = chunks;
+  const scored = chunks.map((c, i) => {
+    const r = scoreChunk(c, state.startSec);
+    return { ...c, i, score: r.score, why: r.why, prev: chunks[i - 1] ? chunks[i - 1].text : '', next: chunks[i + 1] ? chunks[i + 1].text : '' };
+  }).filter(c => c.text.length >= 12 && c.text.length <= 160);
+  scored.sort((a, b) => b.score - a.score);
+  const picked = [];
+  for (const c of scored) {
+    if (picked.length >= 12) break;
+    if (picked.some(p => p.i === c.i)) continue;
+    if (c.score <= 0 && picked.length >= 8) break;
+    picked.push(c);
+  }
+  state.cands = picked;
+  renderCands();
+  msg.textContent = picked.length ? `${picked.length} candidates. Click a timestamp to jump there.` : 'Nothing usable found. Type your own lines in step 3.';
+}
+function ellipsis(s, n) { return s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s; }
+function renderCands() {
+  const ol = $('#cands'); ol.textContent = '';
+  state.cands.forEach(c => {
+    const li = el('li');
+    li.append(c.t != null ? el('button', { className: 'ts', type: 'button', textContent: fmt(c.t), title: 'Jump to this moment', onclick: () => seek(c.t) }) : el('span', { className: 'small', textContent: '--' }));
+    li.append(el('span', { className: 'q', textContent: c.text }));
+    const act = el('div', { className: 'act' });
+    act.append(el('button', { className: 'use ghost', type: 'button', textContent: 'Use', onclick: () => useQuote(c) }));
+    act.append(el('button', { className: 'more ghost', type: 'button', textContent: '+ line', title: 'Add the next line to this quote', onclick: () => { const nx = state.chunks[c.i + (c.ext || 0) + 1]; if (!nx) return; c.ext = (c.ext || 0) + 1; c.text += ' ' + nx.text; c.next = (state.chunks[c.i + c.ext + 1] || {}).text || ''; renderCands(); } }));
+    li.append(act);
+    li.append(el('span', { className: 'why', textContent: c.why.length ? c.why.join(' · ') : 'plain' }));
+    const ctx = [c.prev && ellipsis(c.prev, 60), c.next && ellipsis(c.next, 60)].filter(Boolean);
+    if (ctx.length) li.append(el('span', { className: 'ctx', textContent: (c.prev ? '… ' + ellipsis(c.prev, 60) : '') + '  [quote]  ' + (c.next ? ellipsis(c.next, 60) + ' …' : '') }));
+    ol.append(li);
+  });
+}
+function useQuote(c) {
+  let i = state.slots.findIndex(s => !s.text.trim());
+  if (i < 0) { i = state.useCursor % 3; state.useCursor++; }
+  state.slots[i].text = c.text; state.slots[i].ts = c.t;
+  syncSlots(); render(); updateCredit();
+  $('#slots').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+/* ---------- step 3: slots ---------- */
+function buildSlots() {
+  const wrap = $('#slots'); wrap.textContent = '';
+  state.slots.forEach((s, i) => {
+    const box = el('div', { className: 'slot' });
+    box.dataset.i = i;
+    const thumb = el('div', { className: 'thumb', textContent: 'image ' + (i + 1) + '\n(click or drop)' });
+    thumb.style.whiteSpace = 'pre-line';
+    const input = el('input', { type: 'file', accept: 'image/*', hidden: true });
+    thumb.onclick = () => input.click();
+    input.onchange = () => { if (input.files[0]) setImage(i, input.files[0]); input.value = ''; };
+    const ta = el('textarea', { rows: 3, placeholder: 'caption ' + (i + 1) + ' (type or use a quote)' });
+    ta.oninput = () => { s.text = ta.value; if (!ta.value.trim()) s.ts = null; render(); updateCredit(); metaUpdate(); };
+    const meta = el('div', { className: 'meta' });
+    const clear = el('button', { type: 'button', className: 'ghost', textContent: 'clear', onclick: () => { s.text = ''; s.ts = null; s.img = null; s.name = ''; syncSlots(); render(); updateCredit(); } });
+    box.append(el('h3', { textContent: 'Image ' + (i + 1) }), thumb, input, ta, meta);
+    meta.append(el('span', { className: 'tsinfo' }), clear);
+    box._thumb = thumb; box._ta = ta; box._ts = meta.firstChild;
+    wrap.append(box);
+  });
+}
+function metaUpdate() { $('#slots').childNodes.forEach((box, i) => { const s = state.slots[i]; box._ts.textContent = s.ts != null ? 'from ' + fmt(s.ts) : (s.text ? 'typed' : ''); }); }
+function syncSlots() {
+  $('#slots').childNodes.forEach((box, i) => {
+    const s = state.slots[i];
+    if (box._ta.value !== s.text) box._ta.value = s.text;
+    if (s.img) { box._thumb.style.backgroundImage = `url("${s.img.src}")`; box._thumb.textContent = ''; }
+    else { box._thumb.style.backgroundImage = ''; box._thumb.textContent = 'image ' + (i + 1) + '\n(click or drop)'; }
+  });
+  metaUpdate();
+}
+function setImage(i, file) {
+  if (!file || !file.type.startsWith('image/')) return;
+  const img = new Image();
+  img.onload = () => { state.slots[i].img = img; state.slots[i].name = file.name; syncSlots(); render(); };
+  img.src = URL.createObjectURL(file);
+}
+function addFiles(files, startAt) {
+  files = [...files].filter(f => f.type.startsWith('image/'));
+  let k = 0;
+  const order = startAt != null ? [startAt, 0, 1, 2] : [0, 1, 2];
+  const used = new Set();
+  for (const f of files) {
+    let target = order.find(i => !used.has(i) && (startAt != null && k === 0 ? true : !state.slots[i].img));
+    if (target == null) target = order.find(i => !used.has(i));
+    if (target == null) break;
+    used.add(target); setImage(target, f); k++;
+  }
+}
+
+/* ---------- step 4: style + drawing ---------- */
+const FONTS = {
+  inter: '"Inter","Helvetica Neue",Arial,sans-serif',
+  arial: 'Arial,Helvetica,"Liberation Sans",sans-serif',
+  condensed: '"Anton",Impact,"Arial Narrow",sans-serif',
+  mono: '"Courier New",Courier,"Liberation Mono",monospace',
+};
+const DEFAULTS = { font: 'inter', case: 'sentence', size: 2.4, width: 50, pos: 84, color: '#ffffff', box: '#000000', op: 100, bold: true, italic: true, nobox: false, shrink: true, guide: false };
+function readStyle() {
+  return {
+    font: $('#c-font').value, case: $('#c-case').value, size: +$('#c-size').value, width: +$('#c-width').value, pos: +$('#c-pos').value,
+    color: $('#c-color').value, box: $('#c-box').value, op: +$('#c-op').value, bold: $('#c-bold').checked, italic: $('#c-italic').checked,
+    nobox: $('#c-nobox').checked, shrink: $('#c-shrink').checked, guide: $('#c-guide').checked,
+  };
+}
+function writeStyle(st) {
+  $('#c-font').value = st.font; $('#c-case').value = st.case; $('#c-size').value = st.size; $('#c-width').value = st.width; $('#c-pos').value = st.pos;
+  $('#c-color').value = st.color; $('#c-box').value = st.box; $('#c-op').value = st.op; $('#c-bold').checked = st.bold; $('#c-italic').checked = st.italic;
+  $('#c-nobox').checked = st.nobox; $('#c-shrink').checked = st.shrink; $('#c-guide').checked = st.guide;
+}
+function applyCase(text, mode) {
+  if (mode === 'upper') return text.toUpperCase();
+  if (mode === 'lower') return text.toLowerCase();
+  let t = text.replace(/\s+/g, ' ').trim();
+  if (t && t === t.toUpperCase()) t = t.toLowerCase();
+  t = t.replace(/\bi\b/g, 'I');
+  t = t.replace(/(^|[.!?]\s+)([a-z])/g, (m, a, b) => a + b.toUpperCase());
+  return t.replace(/^([^A-Za-z]*)([a-z])/, (m, a, b) => a + b.toUpperCase());
+}
+function wrapLines(ctx, text, maxW) {
+  const words = text.split(/\s+/).filter(Boolean);
+  const greedy = w => { const L = []; let cur = ''; for (const x of words) { const t = cur ? cur + ' ' + x : x; if (!cur || ctx.measureText(t).width <= w) cur = t; else { L.push(cur); cur = x; } } if (cur) L.push(cur); return L; };
+  let lines = greedy(maxW); const n = lines.length;
+  if (n > 1) { // balance: narrowest width that keeps the same line count
+    let lo = maxW * 0.35, hi = maxW;
+    for (let k = 0; k < 14; k++) { const mid = (lo + hi) / 2; if (greedy(mid).length <= n) hi = mid; else lo = mid; }
+    lines = greedy(hi);
+  }
+  return lines;
+}
+function hexToRgba(hex, a) { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; }
+function drawCaption(ctx, W, H, rawText, st) {
+  const text = applyCase(rawText, st.case);
+  if (!text) return null;
+  const fam = FONTS[st.font];
+  const fontStr = px => `${st.italic ? 'italic ' : ''}${st.bold ? '700' : '400'} ${px}px ${fam}`;
+  const maxBlock = W * st.width / 100;
+  let size = W * st.size / 100, lines, padX, padY, gap;
+  const layout = () => {
+    ctx.font = fontStr(size);
+    padX = size * 0.45; padY = size * 0.12; gap = size * 0.08;
+    lines = wrapLines(ctx, text, Math.max(size, maxBlock - 2 * padX));
+  };
+  layout();
+  if (st.shrink) { let guard = 0; while (lines.length > 3 && size > W * st.size / 100 * 0.55 && guard++ < 40) { size *= 0.95; layout(); } }
+  const lh = size * 1.18, boxH = lh + 2 * padY;
+  const widths = lines.map(l => ctx.measureText(l).width + 2 * padX);
+  const blockH = lines.length * boxH + (lines.length - 1) * gap;
+  const blockW = Math.max(...widths);
+  let y0 = H * st.pos / 100 - blockH; y0 = Math.max(0, y0);
+  const cx = W / 2;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  lines.forEach((l, i) => {
+    const y = y0 + i * (boxH + gap), bw = widths[i];
+    if (!st.nobox && st.op > 0) { ctx.fillStyle = hexToRgba(st.box, st.op / 100); ctx.fillRect(Math.round(cx - bw / 2), Math.round(y), Math.round(bw), Math.round(boxH)); }
+    ctx.save();
+    if (st.nobox || st.op < 30) { ctx.shadowColor = 'rgba(0,0,0,.85)'; ctx.shadowBlur = size * 0.2; ctx.shadowOffsetY = size * 0.03; }
+    ctx.fillStyle = st.color;
+    ctx.fillText(l, cx, y + boxH / 2 + size * 0.04);
+    ctx.restore();
+  });
+  return { x0: cx - blockW / 2, x1: cx + blockW / 2, y0, y1: y0 + blockH, lines: lines.length, size };
+}
+function cropCheck(r, W, H) {
+  if (!r) return { ok: true, why: [] };
+  const why = [];
+  const side = Math.min(W, H), sx = (W - side) / 2, sy = (H - side) / 2, e = 1;
+  if (r.x0 < sx - e || r.x1 > sx + side + e || r.y0 < sy - e || r.y1 > sy + side + e) why.push('square');
+  let cw, ch;
+  if (W / H > 16 / 9) { ch = H; cw = H * 16 / 9; } else { cw = W; ch = W * 9 / 16; }
+  const cx0 = (W - cw) / 2, cy0 = (H - ch) / 2;
+  if (r.x0 < cx0 - e || r.x1 > cx0 + cw + e || r.y0 < cy0 - e || r.y1 > cy0 + ch + e) why.push('16:9');
+  if (r.y1 > H * 0.85 + e) why.push('bottom 15%');
+  return { ok: !why.length, why };
+}
+
+/* ---------- step 5: render ---------- */
+function buildOuts() {
+  const wrap = $('#outs'); wrap.textContent = '';
+  for (let i = 0; i < 3; i++) {
+    const f = el('div', { className: 'out' }); f.hidden = true;
+    const cv = el('div', { className: 'cv' });
+    const g = el('div', { className: 'guide' }); g.hidden = true;
+    g.append(el('i', { className: 'sq' }), el('i', { className: 'w169' }), el('i', { className: 'bot' }));
+    const bar = el('div', { className: 'bar' });
+    const info = el('span');
+    const dl = el('button', { type: 'button', textContent: 'Download', onclick: () => download(i) });
+    bar.append(info, dl);
+    f.append(cv, bar); f._cv = cv; f._g = g; f._info = info;
+    wrap.append(f);
+  }
+}
+let fontsReady = Promise.resolve(), rafId = 0;
+function render() { cancelAnimationFrame(rafId); rafId = requestAnimationFrame(doRender); }
+async function doRender() {
+  const st = readStyle();
+  $('#o-size').textContent = st.size.toFixed(1) + '% of width';
+  $('#o-width').textContent = st.width + '%';
+  $('#o-pos').textContent = 'bottom at ' + st.pos + '%' + (st.pos <= 85 ? '' : ' (not crop-safe)');
+  $('#o-op').textContent = st.op + '%';
+  $('#c-box').disabled = st.nobox; $('#c-op').disabled = st.nobox;
+  try { await Promise.race([document.fonts.load(`${st.italic ? 'italic ' : ''}${st.bold ? '700' : '400'} 40px ${FONTS[st.font]}`), new Promise(r => setTimeout(r, 1500))]); } catch (e) {}
+  const outs = $('#outs').childNodes; let n = 0, warnNoImg = 0;
+  state.slots.forEach((s, i) => {
+    const o = outs[i];
+    if (!s.img) { o.hidden = true; state.canvases[i] = null; if (s.text.trim()) warnNoImg++; return; }
+    n++;
+    const W = s.img.naturalWidth, H = s.img.naturalHeight;
+    let cv = state.canvases[i];
+    if (!cv) cv = state.canvases[i] = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    const ctx = cv.getContext('2d');
+    ctx.drawImage(s.img, 0, 0, W, H);
+    const r = s.text.trim() ? drawCaption(ctx, W, H, s.text, st) : null;
+    const chk = cropCheck(r, W, H);
+    o.hidden = false;
+    if (cv.parentNode !== o._cv) { o._cv.textContent = ''; o._cv.append(cv, o._g); }
+    o._g.hidden = !st.guide;
+    if (st.guide) {
+      const side = Math.min(W, H), sq = o._g.querySelector('.sq'), w = o._g.querySelector('.w169'), b = o._g.querySelector('.bot');
+      Object.assign(sq.style, { left: ((W - side) / 2 / W * 100) + '%', top: ((H - side) / 2 / H * 100) + '%', width: (side / W * 100) + '%', height: (side / H * 100) + '%' });
+      let cw, ch; if (W / H > 16 / 9) { ch = H; cw = H * 16 / 9; } else { cw = W; ch = W * 9 / 16; }
+      Object.assign(w.style, { left: ((W - cw) / 2 / W * 100) + '%', top: ((H - ch) / 2 / H * 100) + '%', width: (cw / W * 100) + '%', height: (ch / H * 100) + '%' });
+      Object.assign(b.style, { left: 0, width: '100%', top: '85%', height: '15%' });
+    }
+    o._info.textContent = '';
+    o._info.append(`${i + 1}. ${W}×${H} `);
+    if (r) o._info.append(el('span', { className: chk.ok ? 'ok' : 'bad', textContent: chk.ok ? 'crop-safe ✓' : 'cut by crop: ' + chk.why.join(', ') }));
+    else o._info.append('no caption');
+  });
+  $('#dlall').disabled = n === 0;
+  $('#outmsg').textContent = n ? (warnNoImg ? 'A caption has no image yet.' : 'Guide on = cyan square crop, yellow 16:9 crop, red bottom 15%.') : 'Add an image to see it here.';
+}
+function blobOf(i) { return new Promise(res => state.canvases[i].toBlob(res, 'image/png')); }
+async function download(i) {
+  if (!state.canvases[i]) return;
+  const b = await blobOf(i), a = el('a', { href: URL.createObjectURL(b), download: `quote-${i + 1}.png` });
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+async function downloadAll() {
+  for (let i = 0; i < 3; i++) if (state.canvases[i] && state.slots[i].img) { await download(i); await new Promise(r => setTimeout(r, 400)); }
+}
+
+/* ---------- footer ---------- */
+function updateCredit() {
+  const c = $('#credit'); c.textContent = '';
+  if (!state.vid) { c.textContent = 'Source: none yet'; return; }
+  const link = `https://www.youtube.com/watch?v=${state.vid}` + (state.startSec ? `&t=${state.startSec}s` : '');
+  c.append('Source: ', el('a', { href: link, target: '_blank', rel: 'noopener', textContent: link }));
+  if (state.startSec) c.append(' · start ' + fmt(state.startSec));
+  const ts = state.slots.filter(s => s.ts != null && s.text.trim()).map(s => fmt(s.ts));
+  if (ts.length) c.append(' · quotes at ' + ts.join(', '));
+}
+
+/* ---------- wire up ---------- */
+function init() {
+  const nm = $('#name').textContent; document.title = nm;
+  buildSlots(); buildOuts(); writeStyle(DEFAULTS);
+  $('#load').onclick = loadVideo;
+  $('#url').addEventListener('keydown', e => { if (e.key === 'Enter') loadVideo(); });
+  $('#start').addEventListener('keydown', e => { if (e.key === 'Enter') loadVideo(); });
+  $('#find').onclick = findQuotes;
+  $('#files').onchange = e => { addFiles(e.target.files); e.target.value = ''; };
+  document.querySelectorAll('.ctl').forEach(c => c.addEventListener('input', render));
+  $('#safe').onclick = () => { $('#c-pos').value = DEFAULTS.pos; $('#c-width').value = DEFAULTS.width; render(); };
+  $('#reset').onclick = () => { writeStyle(DEFAULTS); render(); };
+  $('#dlall').onclick = downloadAll;
+  const s3 = $('#s3');
+  ['dragenter', 'dragover'].forEach(ev => s3.addEventListener(ev, e => { e.preventDefault(); const sl = e.target.closest && e.target.closest('.slot'); document.querySelectorAll('.slot').forEach(x => x.classList.toggle('over', x === sl)); }));
+  s3.addEventListener('dragleave', e => { if (!s3.contains(e.relatedTarget)) document.querySelectorAll('.slot').forEach(x => x.classList.remove('over')); });
+  s3.addEventListener('drop', e => {
+    e.preventDefault(); document.querySelectorAll('.slot').forEach(x => x.classList.remove('over'));
+    const sl = e.target.closest && e.target.closest('.slot');
+    addFiles(e.dataTransfer.files, sl ? +sl.dataset.i : null);
+  });
+  window.addEventListener('dragover', e => e.preventDefault());
+  window.addEventListener('drop', e => e.preventDefault());
+  render(); updateCredit();
+  window.__qm = { parseTranscript, buildChunks, parseYT, parseTime, applyCase, state };
+}
+init();
+})();

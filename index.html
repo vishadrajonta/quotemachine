@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quote Machine</title>
+<meta name="description" content="Send a podcast. Get the quote.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 fill=%27%23000%27/%3E%3Ctext x=%2716%27 y=%2724%27 font-size=%2722%27 text-anchor=%27middle%27 fill=%27%23fff%27 font-family=%27Arial%27 font-weight=%27bold%27 font-style=%27italic%27%3EQ%3C/text%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:ital,wght@0,400;0,700;0,900;1,400;1,700;1,900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+
+<header>
+  <!-- change the name here and in <title> above -->
+  <h1 id="name">Quote Machine</h1>
+  <p class="tag">Send a podcast. Get the quote.</p>
+</header>
+
+<section id="s1">
+  <h2><span>1</span> Podcast link</h2>
+  <div class="row">
+    <input id="url" type="text" inputmode="url" placeholder="paste a youtube link" autocomplete="off">
+    <input id="start" type="text" placeholder="start at (optional) 12:34" autocomplete="off">
+    <button id="load">Load</button>
+  </div>
+  <p id="urlmsg" class="msg"></p>
+  <div id="videowrap" hidden>
+    <div class="video"><iframe id="player" title="video" allow="accelerometer; autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>
+    <p class="small">Click any timestamp below to jump here. Pause, screenshot, upload.</p>
+  </div>
+</section>
+
+<section id="s2">
+  <h2><span>2</span> Transcript</h2>
+  <p class="nudge">Check if the video has a transcript. On YouTube, click <b>...more</b> under the video, then <b>Show transcript</b>, and copy it all.</p>
+  <textarea id="transcript" rows="8" placeholder="paste transcript here (timestamps optional)"></textarea>
+  <div class="row">
+    <button id="find">Find me quotes</button>
+    <span id="findmsg" class="msg"></span>
+  </div>
+  <ol id="cands"></ol>
+</section>
+
+<section id="s3">
+  <h2><span>3</span> Pick up to 3 lines + screenshots</h2>
+  <p class="small">One caption per image. Type your own or hit "use" on a quote above. Drop images anywhere in this box.</p>
+  <div class="row"><label class="btn" for="files">Add screenshots</label><input id="files" type="file" accept="image/*" multiple hidden><span class="small">1 to 3 images, in order</span></div>
+  <div id="slots" class="slots"></div>
+</section>
+
+<section id="s4">
+  <h2><span>4</span> Caption style</h2>
+  <div class="ctls">
+    <label>Font
+      <select id="c-font" class="ctl">
+        <option value="inter">Inter</option>
+        <option value="arial">Arial</option>
+        <option value="condensed">Condensed</option>
+        <option value="mono">Mono</option>
+      </select>
+    </label>
+    <label>Case
+      <select id="c-case" class="ctl">
+        <option value="sentence">Sentence case</option>
+        <option value="upper">ALL CAPS</option>
+        <option value="lower">lowercase</option>
+      </select>
+    </label>
+    <label>Size <output id="o-size"></output>
+      <input id="c-size" class="ctl" type="range" min="1" max="6" step="0.1" value="2.4">
+    </label>
+    <label>Box width <output id="o-width"></output>
+      <input id="c-width" class="ctl" type="range" min="20" max="95" step="1" value="50">
+    </label>
+    <label>Vertical position <output id="o-pos"></output>
+      <input id="c-pos" class="ctl" type="range" min="25" max="99" step="1" value="84">
+    </label>
+    <label>Text color
+      <input id="c-color" class="ctl" type="color" value="#ffffff">
+    </label>
+    <label>Box color
+      <input id="c-box" class="ctl" type="color" value="#000000">
+    </label>
+    <label>Box opacity <output id="o-op"></output>
+      <input id="c-op" class="ctl" type="range" min="0" max="100" step="1" value="100">
+    </label>
+    <div class="checks">
+      <label><input id="c-bold" class="ctl" type="checkbox" checked> Bold</label>
+      <label><input id="c-italic" class="ctl" type="checkbox" checked> Italic</label>
+      <label><input id="c-nobox" class="ctl" type="checkbox"> No box</label>
+      <label><input id="c-shrink" class="ctl" type="checkbox" checked> Shrink to 3 lines</label>
+      <label><input id="c-guide" class="ctl" type="checkbox"> Show crop-safe guide</label>
+    </div>
+  </div>
+  <div class="row">
+    <button id="safe" class="ghost">Crop-safe position</button>
+    <button id="reset" class="ghost">Reset look</button>
+  </div>
+  <p class="small">Crop-safe = whole caption stays inside the center square and the 16:9 center crop, and out of the bottom 15%. X crops multi-image posts that way.</p>
+</section>
+
+<section id="s5">
+  <h2><span>5</span> Output</h2>
+  <p id="outmsg" class="small">Add an image to see it here.</p>
+  <div id="outs" class="outs"></div>
+  <div class="row"><button id="dlall" disabled>Download all</button></div>
+</section>
+
+<footer>
+  <p id="credit">Source: none yet</p>
+  <p class="small">Runs in your browser. Nothing is uploaded.</p>
+</footer>
+
+</main>
+<script src="app.js"></script>
+</body>
+</html>
