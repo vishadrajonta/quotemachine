@@ -54,6 +54,86 @@ function embed(sec, autoplay) {
   q.push('rel=0');
   $('#player').src = `https://www.youtube-nocookie.com/embed/${state.vid}?${q.join('&')}`;
 }
+let plToken = 0;
+function setMode(mode, note) {
+  state.mode = mode;
+  const native = mode === 'native';
+  $('#vid').hidden = !native; $('#player').hidden = native; $('#hidectlwrap').hidden = native;
+  $('#shot').textContent = native ? 'Screenshot frame' : 'Screenshot frame (tab capture, backup)';
+  $('#modeBtn').textContent = native ? 'Use YouTube player instead' : 'Try clean player again';
+  $('#shot').disabled = !native && !canCapture;
+  $('#shothint').textContent = native ? 'Pause on the moment, then hit Screenshot. You get a clean full-res frame of just the video. Click any timestamp below to jump here.'
+    : 'YouTube player (backup). Pause on the moment, move the mouse off the video, then hit Screenshot (asks to share this tab). Or upload your own screenshots.';
+  $('#shotmsg').className = 'msg';
+  $('#shotmsg').textContent = !native && !canCapture ? 'Desktop only, or upload your own screenshots.' : (note || '');
+}
+function switchToIframe(reason) {
+  plToken++;
+  const v = $('#vid'), a = $('#aud'); const t = v.currentTime || state.lastSeek || state.startSec || 0;
+  try { v.pause(); a.pause(); } catch (e) {}
+  v.removeAttribute('src'); a.removeAttribute('src'); v.load(); a.load();
+  setMode('iframe', reason);
+  embed(Math.floor(t) || state.startSec, false);
+}
+function pickStream(j) {
+  const v = document.createElement('video'), a = document.createElement('audio');
+  const can = t => { try { return v.canPlayType(t) !== ''; } catch (e) { return false; } };
+  const ad = (j.adaptiveFormats || []).filter(f => /^video\//.test(f.type) && !/av01|av1/i.test(f.type) && can(f.type) && f.url)
+    .map(f => ({ f, h: parseInt((f.size || '0x0').split('x')[1]) || 0, mp4: /mp4/.test(f.type) ? 1 : 0 }))
+    .filter(x => x.h && x.h <= 1080).sort((p, q) => q.h - p.h || q.mp4 - p.mp4);
+  const au = (j.adaptiveFormats || []).filter(f => /^audio\//.test(f.type) && f.url && (a.canPlayType(f.type) !== ''))
+    .sort((p, q) => (/mp4/.test(q.type) ? 1 : 0) - (/mp4/.test(p.type) ? 1 : 0) || (+q.bitrate || 0) - (+p.bitrate || 0));
+  const comb = (j.formatStreams || []).filter(f => f.url && can(f.type)).sort((p, q) => (parseInt(q.itag) === 22) - (parseInt(p.itag) === 22) || (parseInt((q.size || '0x0').split('x')[1]) || 0) - (parseInt((p.size || '0x0').split('x')[1]) || 0));
+  if (ad.length && (ad[0].h >= 720 || !comb.length)) {
+    const best = ad[0], aud = au[0] ? au[0].url : null;
+    return { url: best.f.url, audio: aud, w: +best.f.size.split('x')[0], h: best.h, label: best.h + 'p video + audio', itag: best.f.itag };
+  }
+  if (comb.length) { const c = comb[0]; return { url: c.url, audio: null, h: parseInt((c.size || '0x0').split('x')[1]) || 0, label: (c.qualityLabel || 'combined') + ' (itag ' + c.itag + ')', itag: c.itag }; }
+  throw new Error('no playable stream');
+}
+function bindAudioSync() {
+  if (state.audioBound) return; state.audioBound = true;
+  const v = $('#vid'), a = $('#aud');
+  const on = (ev, fn) => v.addEventListener(ev, () => { if (a.src) fn(); });
+  on('play', () => { a.currentTime = v.currentTime; a.play().catch(() => {}); });
+  on('playing', () => { a.play().catch(() => {}); });
+  on('pause', () => a.pause());
+  on('waiting', () => a.pause());
+  on('seeked', () => { a.currentTime = v.currentTime; });
+  on('ratechange', () => { a.playbackRate = v.playbackRate; });
+  on('timeupdate', () => { if (!v.paused && Math.abs(a.currentTime - v.currentTime) > 0.4) a.currentTime = v.currentTime; });
+}
+async function startPlayer(id, start) {
+  const my = ++plToken, msg = $('#urlmsg');
+  setMode('native');
+  msg.className = 'msg'; msg.textContent = 'Loading player…';
+  const v = $('#vid'), a = $('#aud');
+  try {
+    let j = null, err;
+    for (let n = 0; n < 2 && !j; n++) for (const base of INSTANCES) {
+      try { j = await fetchT(`${base}/api/v1/videos/${id}?local=true`, 15000, true); if (j) break; } catch (e) { err = e; }
+    }
+    if (!j) throw err || new Error('no instance');
+    if (my !== plToken) return;
+    const st = pickStream(j); state.streamInfo = st;
+    bindAudioSync();
+    v.crossOrigin = 'anonymous'; a.crossOrigin = 'anonymous';
+    v.src = st.url; if (st.audio) a.src = st.audio; else a.removeAttribute('src');
+    await new Promise((res, rej) => {
+      const to = setTimeout(() => rej(new Error('timeout')), 20000);
+      v.addEventListener('loadedmetadata', () => { clearTimeout(to); res(); }, { once: true });
+      v.addEventListener('error', () => { clearTimeout(to); rej(new Error('video error')); }, { once: true });
+    });
+    if (my !== plToken) return;
+    if (start) v.currentTime = start;
+    state.lastSeek = start || 0;
+    msg.textContent = (start ? `Loaded. Starts at ${fmt(start)}. ` : 'Loaded. ') + `Player: ${v.videoWidth}×${v.videoHeight}.`;
+  } catch (e) {
+    if (my !== plToken) return;
+    msg.textContent = 'Clean player not available, using the YouTube player.';
+    switchToIframe('Clean player failed (' + (e.message || e) + '). Using the YouTube player and tab capture instead.');
+  }
+}
 function loadVideo() {
   const msg = $('#urlmsg');
   msg.className = 'msg';
@@ -64,15 +144,18 @@ function loadVideo() {
   state.vid = p.id;
   state.startSec = typed != null ? typed : p.t;
   state.url = `https://youtu.be/${p.id}` + (state.startSec ? `?t=${state.startSec}` : '');
-  embed(state.startSec, false);
   $('#videowrap').hidden = false;
-  msg.textContent = state.startSec ? `Loaded. Starts at ${fmt(state.startSec)}.` : 'Loaded.';
+  startPlayer(p.id, state.startSec);
   updateCredit();
   autoTranscript(p.id);
 }
 function seek(sec) {
   if (!state.vid) { $('#urlmsg').textContent = 'Load a video in step 1 first.'; $('#urlmsg').className = 'msg err'; $('#s1').scrollIntoView({ behavior: 'smooth' }); return; }
-  embed(sec, true);
+  state.lastSeek = sec;
+  if (state.mode === 'native' && $('#vid').readyState > 0) {
+    const v = $('#vid'); v.currentTime = sec; v.play().catch(() => {});
+  } else if (state.mode === 'native') { state.startSec = sec; const v = $('#vid'); v.addEventListener('loadedmetadata', () => { v.currentTime = sec; }, { once: true }); }
+  else embed(sec, true);
   $('#videowrap').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
@@ -321,8 +404,36 @@ async function ensureStream() {
   s.getVideoTracks()[0].addEventListener('ended', () => { state.stream = null; if (state.capVideo) { state.capVideo.remove(); state.capVideo = null; } });
   return s;
 }
+function saveShot(blob, w, h) {
+  const msg = $('#shotmsg');
+  const t = state.mode === 'native' ? $('#vid').currentTime : (state.lastSeek || 0);
+  const stamp = fmt(t).replace(/:/g, '-');
+  const a = el('a', { href: URL.createObjectURL(blob), download: `frame-${stamp}-${Date.now() % 100000}.png` });
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  const i = state.slots.findIndex(sl => !sl.img);
+  const img = new Image(); const url = URL.createObjectURL(blob);
+  img.onload = () => { if (i >= 0) { state.slots[i].img = img; state.slots[i].name = 'frame.png'; syncSlots(); render(); } };
+  img.src = url;
+  msg.textContent = i >= 0 ? `Saved ${w}×${h} and added to image ${i + 1}.` : `Saved ${w}×${h}. All 3 image slots are full, so clear one to add it.`;
+}
+async function grabNative() {
+  const msg = $('#shotmsg'), v = $('#vid');
+  if (!v.videoWidth) { msg.textContent = 'Video is not ready yet.'; msg.className = 'msg err'; return; }
+  if (v.seeking) await new Promise(r => v.addEventListener('seeked', r, { once: true }));
+  if (!v.paused && v.requestVideoFrameCallback) await new Promise(r => { v.requestVideoFrameCallback(() => r()); setTimeout(r, 400); });
+  const cv = document.createElement('canvas'); cv.width = v.videoWidth; cv.height = v.videoHeight;
+  const ctx = cv.getContext('2d'); ctx.drawImage(v, 0, 0);
+  let blob;
+  try { blob = await new Promise((res, rej) => { try { cv.toBlob(b => (b ? res(b) : rej(new Error('empty'))), 'image/png'); } catch (e) { rej(e); } }); }
+  catch (e) {
+    if (e && e.name === 'SecurityError') { switchToIframe('The clean player was blocked by the browser (canvas tainted). Switched to the YouTube player. Use tab capture or upload.'); $('#shotmsg').className = 'msg err'; return; }
+    throw e;
+  }
+  saveShot(blob, cv.width, cv.height);
+}
 async function screenshotFrame() {
   const msg = $('#shotmsg'); msg.className = 'msg';
+  if (state.mode === 'native') { try { await grabNative(); } catch (e) { msg.textContent = e.message || 'Could not capture.'; msg.className = 'msg err'; } return; }
   if (!state.vid) { msg.textContent = 'Load a video first.'; msg.className = 'msg err'; return; }
   try {
     const s = await ensureStream();
@@ -339,14 +450,7 @@ async function screenshotFrame() {
     const cv = document.createElement('canvas'); cv.width = Math.round(w * sx); cv.height = Math.round(h * sy);
     cv.getContext('2d').drawImage(v, x * sx, y * sy, w * sx, h * sy, 0, 0, cv.width, cv.height);
     const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
-    const stamp = fmt(state.lastSeek || 0).replace(/:/g, '-');
-    const a = el('a', { href: URL.createObjectURL(blob), download: `frame-${stamp}-${Date.now() % 100000}.png` });
-    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-    const i = state.slots.findIndex(sl => !sl.img);
-    const img = new Image(); const url = URL.createObjectURL(blob);
-    img.onload = () => { if (i >= 0) { state.slots[i].img = img; state.slots[i].name = 'frame.png'; syncSlots(); render(); } };
-    img.src = url;
-    msg.textContent = i >= 0 ? `Saved ${cv.width}×${cv.height} and added to image ${i + 1}.` : `Saved ${cv.width}×${cv.height}. All 3 image slots are full, so clear one to add it.`;
+    saveShot(blob, cv.width, cv.height);
   } catch (e) {
     const denied = e && (e.name === 'NotAllowedError' || e.name === 'AbortError');
     msg.textContent = denied ? 'Screen capture was cancelled. Click again and choose "Allow".' : (e.message || 'Could not capture.'); msg.className = 'msg err';
@@ -607,10 +711,11 @@ function init() {
   window.addEventListener('drop', e => e.preventDefault());
   $('.pvbox .cv').append((() => { const g = mkGuide(); g.id = 'pvg'; g.hidden = true; return g; })());
   $('#hidectl').addEventListener('change', () => { if (state.vid) embed(state.lastSeek || 0, false); });
-  const shot = $('#shot');
-  if (!canCapture) { shot.disabled = true; $('#shotmsg').textContent = 'Desktop only, or upload your own screenshots.'; } else shot.onclick = screenshotFrame;
+  $('#shot').onclick = screenshotFrame;
+  $('#modeBtn').onclick = () => { if (!state.vid) return; if (state.mode === 'native') switchToIframe('YouTube player (your choice).'); else startPlayer(state.vid, Math.floor(state.lastSeek || state.startSec || 0) || null); };
+  setMode('native');
   render(); updateCredit();
-  window.__qm = { vttToTranscript, toText, parseTranscript, buildChunks, parseYT, parseTime, applyCase, state };
+  window.__qm = { pickStream, switchToIframe, vttToTranscript, toText, parseTranscript, buildChunks, parseYT, parseTime, applyCase, state };
 }
 init();
 })();

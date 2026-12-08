@@ -17,3 +17,7 @@ Falls back to manual paste. YouTube auto-captions bleep profanity as `****`.
 
 ## Screenshot frame
 Uses tab capture (getDisplayMedia), desktop browsers only.
+
+## Clean screenshots (v3)
+The player is now a plain `<video crossorigin="anonymous">` fed by a public Invidious instance (`/api/v1/videos/ID?local=true`, proxied streams with CORS). It picks the best H.264/VP9 video-only track up to 1080p and plays the audio track in a synced hidden `<audio>`. "Screenshot frame" draws the current frame to a canvas and saves a clean PNG at the video's native resolution (no overlays, no permission prompt, works on mobile). Transcript timestamps seek `video.currentTime` directly.
+If the instance is down or the canvas is blocked, it falls back to the YouTube iframe with tab capture (desktop only), or upload your own screenshots.

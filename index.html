@@ -29,13 +29,18 @@
   </div>
   <p id="urlmsg" class="msg"></p>
   <div id="videowrap" hidden>
-    <div class="video"><iframe id="player" title="video" allow="accelerometer; autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>
+    <div class="video">
+      <video id="vid" controls playsinline preload="metadata" crossorigin="anonymous"></video>
+      <iframe id="player" title="video" hidden allow="accelerometer; autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
+      <audio id="aud" preload="auto" crossorigin="anonymous" hidden></audio>
+    </div>
     <div class="row">
       <button id="shot" type="button">Screenshot frame</button>
-      <label class="inl"><input id="hidectl" type="checkbox" checked> Hide player controls</label>
+      <button id="modeBtn" type="button" class="ghost">Use YouTube player instead</button>
+      <label class="inl" id="hidectlwrap" hidden><input id="hidectl" type="checkbox" checked> Hide player controls</label>
       <span id="shotmsg" class="msg"></span>
     </div>
-    <p class="small">Pause on the moment, then hit Screenshot. Move the mouse off the video first. Click any timestamp below to jump here.</p>
+    <p class="small" id="shothint">Pause on the moment, then hit Screenshot. You get a clean full-res frame of just the video. Click any timestamp below to jump here.</p>
   </div>
 </section>
 

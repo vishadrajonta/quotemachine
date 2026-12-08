@@ -92,3 +92,6 @@ a{color:inherit}
   .prev{position:sticky;top:0;z-index:5;order:-1;background:var(--w);padding-bottom:4px}
   .pvbox canvas{max-height:34vh;width:auto;max-width:100%;margin:0 auto}
 }
+
+.video video{position:absolute;inset:0;width:100%;height:100%;background:#000}
+.video [hidden]{display:none!important}
