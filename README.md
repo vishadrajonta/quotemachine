@@ -12,6 +12,10 @@ Browser-only static site (vanilla HTML/CSS/JS, canvas). No server, no AI, nothin
 
 Rename: edit the `<h1 id="name">` and `<title>` in `index.html`.
 
+## Where the clean player gets its video
+In order: **Mac helper** (`helper/qm_helper.py`, runs on your own computer, see `helper/README.md`) -> public Invidious instance -> YouTube iframe (tab capture).
+The status line under the link shows which one is playing. **Load video file** (or drop an .mp4 onto step 1) plays a downloaded file locally, clean screenshots always work.
+
 ## Auto transcript
 On Load it asks public Invidious instances (CORS-enabled) for the English captions, so it depends on those instances being up.
 Falls back to manual paste. YouTube auto-captions bleep profanity as `****`.

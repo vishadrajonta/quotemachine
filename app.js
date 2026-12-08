@@ -60,6 +60,7 @@ function setMode(mode, note) {
   const native = mode === 'native';
   $('#vid').hidden = !native; $('#player').hidden = native; $('#hidectlwrap').hidden = native;
   $('#shot').textContent = native ? 'Screenshot frame' : 'Screenshot frame (tab capture, backup)';
+  $('#modeBtn').hidden = !state.vid;
   $('#modeBtn').textContent = native ? 'Use YouTube player instead' : 'Try clean player again';
   $('#shot').disabled = !native && !canCapture;
   $('#shothint').textContent = native ? 'Pause on the moment, then hit Screenshot. You get a clean full-res frame of just the video. Click any timestamp below to jump here.'
@@ -70,8 +71,7 @@ function setMode(mode, note) {
 function switchToIframe(reason) {
   plToken++;
   const v = $('#vid'), a = $('#aud'); const t = v.currentTime || state.lastSeek || state.startSec || 0;
-  try { v.pause(); a.pause(); } catch (e) {}
-  v.removeAttribute('src'); a.removeAttribute('src'); v.load(); a.load();
+  resetMedia();
   setMode('iframe', reason);
   embed(Math.floor(t) || state.startSec, false);
 }
@@ -103,36 +103,97 @@ function bindAudioSync() {
   on('ratechange', () => { a.playbackRate = v.playbackRate; });
   on('timeupdate', () => { if (!v.paused && Math.abs(a.currentTime - v.currentTime) > 0.4) a.currentTime = v.currentTime; });
 }
+// Where the clean player can get a stream, in order: helper on this computer -> public Invidious -> YouTube iframe.
+const HELPERS = ['http://localhost:8765', 'http://127.0.0.1:8765'];
+let helperBase = null;
+async function probeHelper() {
+  helperBase = null;
+  // Chrome asks "access other apps on this device" the first time a public site talks to localhost.
+  // Give the person time to click Allow instead of timing out while the prompt is open.
+  let wait = 2500;
+  try { const p = await navigator.permissions.query({ name: 'loopback-network' }); if (p.state === 'prompt') wait = 30000; } catch (e) { /* older browser */ }
+  for (const b of HELPERS) {
+    try { const j = await fetchT(b + '/health', wait, true, { targetAddressSpace: 'loopback' }); if (j && j.ok) { helperBase = b; break; } } catch (e) { /* not running / denied */ }
+  }
+  return helperBase;
+}
+function resetMedia() {
+  const v = $('#vid'), a = $('#aud');
+  try { v.pause(); a.pause(); } catch (e) {}
+  v.removeAttribute('src'); a.removeAttribute('src'); v.load(); a.load();
+  if (state.blobUrl) { URL.revokeObjectURL(state.blobUrl); state.blobUrl = null; }
+}
+function waitMeta(v, ms) {
+  return new Promise((res, rej) => {
+    const to = setTimeout(() => rej(new Error('timeout')), ms);
+    v.addEventListener('loadedmetadata', () => { clearTimeout(to); res(); }, { once: true });
+    v.addEventListener('error', () => { clearTimeout(to); rej(new Error('video error')); }, { once: true });
+  });
+}
 async function startPlayer(id, start) {
   const my = ++plToken, msg = $('#urlmsg');
+  state.local = false;
   setMode('native');
   msg.className = 'msg'; msg.textContent = 'Loading player…';
   const v = $('#vid'), a = $('#aud');
+  const hb = await probeHelper();
+  if (my !== plToken) return;
+  const sources = [];
+  if (hb) sources.push({ label: 'Mac helper', base: hb, ms: 60000, tries: 1 });
+  for (const b of INSTANCES) sources.push({ label: 'Invidious', base: b, ms: 15000, tries: 2 });
+  let lastErr = null;
+  for (const src of sources) {
+    try {
+      msg.textContent = src.label === 'Mac helper' ? 'Loading player (Mac helper, first load takes a few seconds)…' : 'Loading player…';
+      let j = null;
+      for (let n = 0; n < src.tries && !j; n++) {
+        try { j = await fetchT(`${src.base}/api/v1/videos/${id}?local=true`, src.ms, true); } catch (e) { lastErr = e; if (my !== plToken) return; }
+      }
+      if (!j) continue;
+      if (my !== plToken) return;
+      const st = pickStream(j); st.source = src.label; state.streamInfo = st;
+      bindAudioSync();
+      resetMedia();
+      v.crossOrigin = 'anonymous'; a.crossOrigin = 'anonymous';
+      v.src = st.url; if (st.audio) a.src = st.audio;
+      await waitMeta(v, 20000);
+      if (my !== plToken) return;
+      if (start) v.currentTime = start;
+      state.lastSeek = start || 0;
+      state.source = src.label;
+      msg.textContent = (start ? `Loaded. Starts at ${fmt(start)}. ` : 'Loaded. ') + `Player: ${src.label} (${v.videoWidth}×${v.videoHeight}).`;
+      return;
+    } catch (e) { lastErr = e; if (my !== plToken) return; }
+  }
+  if (my !== plToken) return;
+  msg.textContent = 'Clean player not available, using the YouTube player.';
+  state.source = 'YouTube player';
+  switchToIframe('Clean player failed (' + ((lastErr && lastErr.message) || 'no source') + '). Using the YouTube player and tab capture instead. Tip: run the Mac helper, or use "Load video file".');
+}
+function hasVideo() { return !!(state.vid || state.local); }
+async function loadFile(file) {
+  const msg = $('#urlmsg'); msg.className = 'msg';
+  if (!file || !/^video\//.test(file.type || '') && !/\.(mp4|m4v|mov|webm|mkv)$/i.test(file.name || '')) { msg.textContent = 'That does not look like a video file (try .mp4).'; msg.className = 'msg err'; return; }
+  const my = ++plToken, v = $('#vid');
+  resetMedia();
+  state.local = true; state.fileName = file.name;
+  $('#videowrap').hidden = false;
+  setMode('native');
+  state.blobUrl = URL.createObjectURL(file);
+  v.removeAttribute('crossorigin'); $('#aud').removeAttribute('src');
+  v.src = state.blobUrl;
+  msg.textContent = 'Loading file…';
   try {
-    let j = null, err;
-    for (let n = 0; n < 2 && !j; n++) for (const base of INSTANCES) {
-      try { j = await fetchT(`${base}/api/v1/videos/${id}?local=true`, 15000, true); if (j) break; } catch (e) { err = e; }
-    }
-    if (!j) throw err || new Error('no instance');
+    await waitMeta(v, 20000);
     if (my !== plToken) return;
-    const st = pickStream(j); state.streamInfo = st;
-    bindAudioSync();
-    v.crossOrigin = 'anonymous'; a.crossOrigin = 'anonymous';
-    v.src = st.url; if (st.audio) a.src = st.audio; else a.removeAttribute('src');
-    await new Promise((res, rej) => {
-      const to = setTimeout(() => rej(new Error('timeout')), 20000);
-      v.addEventListener('loadedmetadata', () => { clearTimeout(to); res(); }, { once: true });
-      v.addEventListener('error', () => { clearTimeout(to); rej(new Error('video error')); }, { once: true });
-    });
-    if (my !== plToken) return;
-    if (start) v.currentTime = start;
-    state.lastSeek = start || 0;
-    msg.textContent = (start ? `Loaded. Starts at ${fmt(start)}. ` : 'Loaded. ') + `Player: ${v.videoWidth}×${v.videoHeight}.`;
+    const t = state.startSec || 0; if (t && t < v.duration) v.currentTime = t;
+    state.lastSeek = t; state.source = 'your video file';
+    msg.textContent = `Loaded. Player: your video file (${v.videoWidth}×${v.videoHeight}). Paste the transcript below if you have one.`;
   } catch (e) {
     if (my !== plToken) return;
-    msg.textContent = 'Clean player not available, using the YouTube player.';
-    switchToIframe('Clean player failed (' + (e.message || e) + '). Using the YouTube player and tab capture instead.');
+    msg.textContent = 'This browser cannot play that file. Try an H.264 .mp4.'; msg.className = 'msg err';
   }
+  updateCredit();
 }
 function loadVideo() {
   const msg = $('#urlmsg');
@@ -141,7 +202,7 @@ function loadVideo() {
   if (!p) { msg.textContent = 'That does not look like a YouTube link.'; msg.className = 'msg err'; return; }
   const typed = parseTime($('#start').value);
   if ($('#start').value.trim() && typed == null) { msg.textContent = 'Could not read that start time. Try 12:34 or 1:02:03.'; msg.className = 'msg err'; return; }
-  state.vid = p.id;
+  state.vid = p.id; state.local = false;
   state.startSec = typed != null ? typed : p.t;
   state.url = `https://youtu.be/${p.id}` + (state.startSec ? `?t=${state.startSec}` : '');
   $('#videowrap').hidden = false;
@@ -150,7 +211,7 @@ function loadVideo() {
   autoTranscript(p.id);
 }
 function seek(sec) {
-  if (!state.vid) { $('#urlmsg').textContent = 'Load a video in step 1 first.'; $('#urlmsg').className = 'msg err'; $('#s1').scrollIntoView({ behavior: 'smooth' }); return; }
+  if (!hasVideo()) { $('#urlmsg').textContent = 'Load a video in step 1 first.'; $('#urlmsg').className = 'msg err'; $('#s1').scrollIntoView({ behavior: 'smooth' }); return; }
   state.lastSeek = sec;
   if (state.mode === 'native' && $('#vid').readyState > 0) {
     const v = $('#vid'); v.currentTime = sec; v.play().catch(() => {});
@@ -321,7 +382,7 @@ function renderTranscriptView() {
 }
 function scheduleTranscriptView() { clearTimeout(trViewTimer); trViewTimer = setTimeout(renderTranscriptView, 250); }
 function jumpTo(sec) {
-  if (!state.vid) { $('#trmsg').textContent = 'Load a video in step 1 first.'; $('#trmsg').className = 'msg err'; return; }
+  if (!hasVideo()) { $('#trmsg').textContent = 'Load a video in step 1 first.'; $('#trmsg').className = 'msg err'; return; }
   seek(sec);
 }
 function addLineToCaption(text, t) {
@@ -359,10 +420,10 @@ const INSTANCES = ['https://yt.chocolatemoo53.com'];
 const PIPED = ['https://api.piped.private.coffee', 'https://pipedapi.kavin.rocks'];
 let trToken = 0, autoFilled = false;
 
-async function fetchT(url, ms, asJson) {
+async function fetchT(url, ms, asJson, opts) {
   const c = new AbortController(), t = setTimeout(() => c.abort(), ms);
   try {
-    const r = await fetch(url, { signal: c.signal });
+    const r = await fetch(url, Object.assign({ signal: c.signal }, opts || {}));
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return asJson ? await r.json() : await r.text();
   } finally { clearTimeout(t); }
@@ -396,10 +457,10 @@ function pickTrack(tracks) {
   return manual || en[0] || tracks[0] || null;
 }
 async function viaInvidious(base, id) {
-  const j = await fetchT(`${base}/api/v1/captions/${id}`, 12000, true);
+  const j = await fetchT(`${base}/api/v1/captions/${id}`, base === helperBase ? 60000 : 12000, true);
   const tr = pickTrack(j.captions || []);
   if (!tr) throw new Error('no tracks');
-  const vtt = await fetchT(tr.url.startsWith('http') ? tr.url : base + tr.url, 25000, false);
+  const vtt = await fetchT(tr.url.startsWith('http') ? tr.url : base + tr.url, 30000, false);
   return vttToTranscript(vtt);
 }
 async function viaPiped(base, id) {
@@ -422,6 +483,9 @@ async function autoTranscript(id) {
   msg.textContent = 'Looking for transcript…';
   const disc = discoverInstances();
   const jobs = [];
+  const hb = await probeHelper();
+  if (my !== trToken) return;
+  if (hb) jobs.push(['inv', hb]);
   for (const b of INSTANCES) jobs.push(['inv', b], ['inv', b]); // flaky instances: retry once
   let tried = 0, result = null, discDone = false;
   const run = async list => {
@@ -734,7 +798,7 @@ async function downloadAll() {
 /* ---------- footer ---------- */
 function updateCredit() {
   const c = $('#credit'); c.textContent = '';
-  if (!state.vid) { c.textContent = 'Source: none yet'; return; }
+  if (!state.vid) { c.textContent = state.local ? 'Source: ' + (state.fileName || 'local video file') : 'Source: none yet'; return; }
   const link = `https://www.youtube.com/watch?v=${state.vid}` + (state.startSec ? `&t=${state.startSec}s` : '');
   c.append('Source: ', el('a', { href: link, target: '_blank', rel: 'noopener', textContent: link }));
   if (state.startSec) c.append(' · start ' + fmt(state.startSec));
@@ -747,6 +811,11 @@ function init() {
   const nm = $('#name').textContent; document.title = nm;
   buildSlots(); buildOuts(); writeStyle(DEFAULTS);
   $('#load').onclick = loadVideo;
+  $('#vfile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) loadFile(f); };
+  const s1 = $('#s1');
+  ['dragenter', 'dragover'].forEach(ev => s1.addEventListener(ev, e => { e.preventDefault(); s1.classList.add('over'); }));
+  s1.addEventListener('dragleave', e => { if (!s1.contains(e.relatedTarget)) s1.classList.remove('over'); });
+  s1.addEventListener('drop', e => { e.preventDefault(); s1.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) loadFile(f); });
   $('#vid').addEventListener('timeupdate', followTranscript);
   $('#vid').addEventListener('seeked', followTranscript);
   $('#transcript').addEventListener('input', scheduleTranscriptView);
@@ -775,7 +844,7 @@ function init() {
   $('#modeBtn').onclick = () => { if (!state.vid) return; if (state.mode === 'native') switchToIframe('YouTube player (your choice).'); else startPlayer(state.vid, Math.floor(state.lastSeek || state.startSec || 0) || null); };
   setMode('native');
   render(); updateCredit();
-  window.__qm = { pickStream, switchToIframe, vttToTranscript, toText, parseTranscript, buildChunks, parseYT, parseTime, applyCase, state };
+  window.__qm = { probeHelper, loadFile, pickStream, switchToIframe, vttToTranscript, toText, parseTranscript, buildChunks, parseYT, parseTime, applyCase, state };
 }
 init();
 })();

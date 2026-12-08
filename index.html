@@ -27,6 +27,10 @@
     <input id="start" type="text" placeholder="start at (optional) 12:34" autocomplete="off">
     <button id="load">Load</button>
   </div>
+  <div class="row">
+    <label class="btn ghost" for="vfile">Load video file</label><input id="vfile" type="file" accept="video/*,.mp4,.m4v,.mov,.webm" hidden>
+    <span class="small">No luck with the link? Drop a downloaded .mp4 anywhere in this box. Plays locally, clean screenshots always work.</span>
+  </div>
   <p id="urlmsg" class="msg"></p>
   <div id="videowrap" hidden>
     <div class="video">

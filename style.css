@@ -110,3 +110,6 @@ a{color:inherit}
 .trview li.now .tocap{border-color:#fff}
 #tredit{margin-top:10px}
 #tredit summary{cursor:pointer;font-weight:700;padding:4px 0}
+#s1.over{outline:3px dashed var(--b);outline-offset:6px}
+.btn.ghost{background:var(--w);color:var(--b)}
+.btn.ghost:hover{background:var(--b);color:var(--w)}
