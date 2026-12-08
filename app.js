@@ -208,8 +208,17 @@ async function playStreams(j, label, id, start, my, msg, secs) {
   resetMedia();
   setMode('native');
   v.crossOrigin = 'anonymous'; a.crossOrigin = 'anonymous';
-  v.src = st.url; if (st.audio) a.src = st.audio;
-  await waitMeta(v, 25000);
+  // YouTube sometimes refuses the stream for a few seconds (403). The helper retries upstream; give the <video> a few tries too.
+  const tries = label === 'Mac helper' ? 4 : 1;
+  for (let n = 0; ; n++) {
+    v.src = st.url + (n ? (st.url.includes('?') ? '&' : '?') + 'r=' + n : ''); if (st.audio) a.src = st.audio;
+    try { await waitMeta(v, 25000); break; }
+    catch (e) {
+      if (n + 1 >= tries || my !== plToken) throw e;
+      msg.textContent = `Getting video from your Mac… (stream not ready, retry ${n + 1})`;
+      await new Promise(r => setTimeout(r, 1500));
+    }
+  }
   if (my !== plToken) return;
   if (start) v.currentTime = start;
   state.lastSeek = start || 0;
