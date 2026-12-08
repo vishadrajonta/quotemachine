@@ -387,7 +387,7 @@ async function autoTranscript(id) {
   if (!result) { msg.textContent = 'No transcript found automatically, paste it below.'; msg.className = 'msg err'; return; }
   ta.value = toText(result); autoFilled = true;
   msg.textContent = `Transcript loaded (${result.length} lines)`;
-  findQuotes();
+  // findQuotes(); // Find me quotes: disabled for now
 }
 $('#transcript').addEventListener('input', () => { autoFilled = false; });
 
@@ -468,7 +468,7 @@ function buildSlots() {
     const input = el('input', { type: 'file', accept: 'image/*', hidden: true });
     thumb.onclick = () => input.click();
     input.onchange = () => { if (input.files[0]) setImage(i, input.files[0]); input.value = ''; };
-    const ta = el('textarea', { rows: 3, placeholder: 'caption ' + (i + 1) + ' (type or use a quote)' });
+    const ta = el('textarea', { rows: 3, placeholder: 'caption ' + (i + 1) + ' (type or paste from the transcript)' });
     ta.oninput = () => { s.text = ta.value; if (!ta.value.trim()) s.ts = null; render(); updateCredit(); metaUpdate(); };
     const meta = el('div', { className: 'meta' });
     const clear = el('button', { type: 'button', className: 'ghost', textContent: 'clear', onclick: () => { s.text = ''; s.ts = null; s.img = null; s.name = ''; syncSlots(); render(); updateCredit(); } });
@@ -693,7 +693,7 @@ function init() {
   $('#load').onclick = loadVideo;
   $('#url').addEventListener('keydown', e => { if (e.key === 'Enter') loadVideo(); });
   $('#start').addEventListener('keydown', e => { if (e.key === 'Enter') loadVideo(); });
-  $('#find').onclick = findQuotes;
+  // $('#find').onclick = findQuotes; // Find me quotes: disabled for now
   $('#files').onchange = e => { addFiles(e.target.files); e.target.value = ''; };
   document.querySelectorAll('.ctl').forEach(c => c.addEventListener('input', render));
   $('#safe').onclick = () => { $('#c-pos').value = DEFAULTS.pos; $('#c-width').value = DEFAULTS.width; render(); };

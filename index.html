@@ -49,16 +49,18 @@
   <p class="nudge">Check if the video has a transcript. On YouTube, click <b>...more</b> under the video, then <b>Show transcript</b>, and copy it all.</p>
   <p id="trmsg" class="msg" aria-live="polite"></p>
   <textarea id="transcript" rows="8" placeholder="paste transcript here (timestamps optional)"></textarea>
+  <!-- Find me quotes: disabled for now (bring back by uncommenting; also see app.js)
   <div class="row">
     <button id="find">Find me quotes</button>
     <span id="findmsg" class="msg"></span>
   </div>
   <ol id="cands"></ol>
+  -->
 </section>
 
 <section id="s3">
-  <h2><span>3</span> Pick up to 3 lines + screenshots</h2>
-  <p class="small">One caption per image. Type your own or hit "use" on a quote above. Drop images anywhere in this box.</p>
+  <h2><span>3</span> Write up to 3 captions + screenshots</h2>
+  <p class="small">One caption per image. Copy lines from the transcript above and paste them here. Drop images anywhere in this box.</p>
   <div class="row"><label class="btn" for="files">Add screenshots</label><input id="files" type="file" accept="image/*" multiple hidden><span class="small">1 to 3 images, in order</span></div>
   <div id="slots" class="slots"></div>
 </section>
