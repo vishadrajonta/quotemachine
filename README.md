@@ -1,28 +1,24 @@
 # quote un-quote
 
-Send a podcast. Get the quote.
+Paste a YouTube link, grab a frame, add the quote.
 
-Browser-only static site (vanilla HTML/CSS/JS, canvas). No server, no AI, nothing uploaded.
+Browser-only static site (vanilla HTML/CSS/JS, canvas). No server, nothing uploaded.
 
-1. paste a YouTube link (optional start time)
-2. paste the YouTube transcript (or let it auto-load)
-   (Find me quotes is disabled for now)
-3. write up to 3 captions (copy lines from the transcript), add up to 3 screenshots
-4. tweak the caption style, download the PNGs
+1. **Video**: paste a YouTube link (it loads on paste; a `?t=` in the link sets the start).
+2. **Transcript**: loads by itself when it can. Click a line to jump there. Tick **Auto-grab** and a click grabs that frame and puts the line on it as the caption. `+ caption` adds just the text.
+3. **Quotes**: three cards that show the finished image. **Grab frame** fills the next card and uses the line being spoken as the caption. Pick a look (Box / Clean / Caps), size, position; the rest is under **More**. **Download** saves one PNG, or a zip with a folder when there are 2-3.
+
+Files are named after the video: `<video-title-slug>_<06m38s>.png`, zip `<video-title-slug>.zip`.
 
 Rename: edit the `<h1 id="name">` and `<title>` in `index.html`.
 
-## Where the clean player gets its video
-In order: **Mac helper** (`helper/qm_helper.py`, runs on your own computer, see `helper/README.md`) -> public Invidious instance -> YouTube iframe (tab capture).
-The status line under the link shows which one is playing. **Load video file** (or drop an .mp4 onto step 1) plays a downloaded file locally, clean screenshots always work.
+## Where the video comes from (silent, nothing shown to the user)
+1. **helper** on this computer (`helper/qm_helper.py`, see `helper/README.md`): own `<video>`, clean full-res frames.
+   Only probed when the browser already allows this site to reach localhost (so a computer without the helper never sees Chrome's "access other apps on this device" prompt). First time on a new browser: click **helper** in the footer, or open the site with `?helper`.
+2. **public Invidious** (`yt.chocolatemoo53.com`, CORS): same clean player. Volunteer-run, comes and goes.
+3. **YouTube player** (IFrame API, custom controls, a transparent shield so YouTube's overlays never show). The page can't read pixels from YouTube's iframe, so the first **Grab frame** asks once to share this tab and crops it to the video. Browsers with no tab sharing (phones) get the video thumbnail instead.
 
-## Auto transcript
-On Load it asks public Invidious instances (CORS-enabled) for the English captions, so it depends on those instances being up.
-Falls back to manual paste. YouTube auto-captions bleep profanity as `****`.
+If the own player breaks mid-way (stream refused), it carries on in the YouTube player at the same spot.
 
-## Screenshot frame
-Uses tab capture (getDisplayMedia), desktop browsers only.
-
-## Clean screenshots (v3)
-The player is now a plain `<video crossorigin="anonymous">` fed by a public Invidious instance (`/api/v1/videos/ID?local=true`, proxied streams with CORS). It picks the best H.264/VP9 video-only track up to 1080p and plays the audio track in a synced hidden `<audio>`. "Screenshot frame" draws the current frame to a canvas and saves a clean PNG at the video's native resolution (no overlays, no permission prompt, works on mobile). Transcript timestamps seek `video.currentTime` directly.
-If the instance is down or the canvas is blocked, it falls back to the YouTube iframe with tab capture (desktop only), or upload your own screenshots.
+## Transcript
+helper -> public Invidious instances (CORS) -> Piped. Falls back to manual paste. YouTube auto-captions bleep profanity as `****`.
