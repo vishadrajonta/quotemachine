@@ -93,7 +93,8 @@ function setTitle(t, id) { if (t && state.vid === id) { state.title = t; updateC
    1. helper on this computer (helper/qm_helper.py) -> own <video>, clean full-res frames
    2. YouTube player (IFrame API)                     -> frames via one-time "share this tab"
    None of this is shown to the user. */
-const HELPERS = ['http://127.0.0.1:8765', 'http://localhost:8765'];
+const PUBLIC_HELPER = 'https://black.tail89eeaf.ts.net';   // always-on Mac behind Tailscale Funnel: works in any browser, no prompts
+const HELPERS = ['http://127.0.0.1:8765', 'http://localhost:8765'];   // dev / a helper on this very computer
 const INSTANCES = ['https://yt.chocolatemoo53.com'];
 const PIPED = ['https://api.piped.private.coffee', 'https://pipedapi.kavin.rocks'];
 let helperBase = null;
@@ -107,6 +108,12 @@ async function lnaState() {
   return 'none';
 }
 async function probeHelper(force) {
+  // 1. the public server: no permission prompt anywhere, so always try it first, and give up fast when it is off
+  try {
+    const j = await fetchT(PUBLIC_HELPER + '/health', 3500, true);
+    if (j && j.ok) { helperBase = PUBLIC_HELPER; return PUBLIC_HELPER; }
+  } catch (e) { /* server off or unreachable: fall through */ }
+  // 2. a helper on this computer
   const st = await lnaState();
   if (st === 'denied' && !force) return null;
   if (st === 'prompt' && !force && localStorage.getItem('qm-helper') !== '1') return null;
@@ -145,9 +152,10 @@ async function startPlayer(id, start, helperP, my) {
   const hb = await helperP;
   if (my !== tok) return;
   if (hb) {
+    const pub = hb === PUBLIC_HELPER;
     for (let k = 0; k < 2; k++) {
-      try { const j = await fetchT(hb + '/api/v1/videos/' + id + '?local=true', 45000, true); if (my !== tok) return; if (j.title) setTitle(j.title, id); await playNative(j, start, my, 4); return; }
-      catch (e) { if (my !== tok) return; }
+      try { const j = await fetchT(hb + '/api/v1/videos/' + id + '?local=true', pub ? 30000 : 45000, true); if (my !== tok) return; if (j.title) setTitle(j.title, id); await playNative(j, start, my, pub ? 2 : 4, pub ? 15000 : 0); return; }
+      catch (e) { if (my !== tok) return; if (/HTTP (4\d\d)/.test(String(e.message))) break; }   // refused (busy / not allowed): do not hammer, go to YouTube
     }
   }
   // (public Invidious is used for transcripts only: its video streams load the first frame, then get refused mid-play)
@@ -868,7 +876,7 @@ function init() {
   $('#helperlink').onclick = async e => {
     e.preventDefault(); const m = $('#helpermsg'); m.textContent = 'checking…';
     const hb = await probeHelper(true);
-    m.textContent = hb ? 'connected' : 'not running (see helper/README.md)';
+    m.textContent = hb ? (hb === PUBLIC_HELPER ? 'server connected' : 'connected') : 'server not reachable (using YouTube player)';
     if (hb && state.vid && state.mode === 'yt') { const my = ++tok; startPlayer(state.vid, Math.floor(P.time()) || state.startSec, Promise.resolve(hb), my); }
   };
   render(); updateCredit();
