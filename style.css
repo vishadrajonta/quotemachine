@@ -54,7 +54,7 @@ a{color:inherit}
 .trview .add{font:inherit;font-size:13px;padding:0 8px;border:1px solid currentColor;background:transparent;color:inherit;cursor:pointer}
 .trview li.flash{outline:3px solid #000;outline-offset:-3px}
 #tredit{margin-top:10px}
-#tredit summary,.more summary{cursor:pointer;font-weight:700;padding:4px 0}
+#tredit summary{cursor:pointer;font-weight:700;padding:4px 0}
 
 /* look controls */
 .look{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;margin-bottom:10px}
@@ -65,6 +65,10 @@ a{color:inherit}
 .seg button+button{border-left:0}
 .seg button.on{background:var(--b);color:var(--w)}
 .more{flex-basis:100%}
+.about{border:2px solid var(--b);margin:0 0 18px;padding:6px 14px}
+.about summary{cursor:pointer;font-weight:700;text-transform:uppercase;letter-spacing:.08em;font-size:14px}
+.about ol{margin:8px 0 4px;padding-left:22px}
+.about li{margin:2px 0}
 .ctls{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px 16px;align-items:end;padding:8px 0}
 .ctls label{display:flex;flex-direction:column;gap:4px;font-size:14px}
 .ctls input[type=range]{width:100%;accent-color:#000}

@@ -253,7 +253,8 @@ function ytApi() {
   });
   return ytApiP;
 }
-function setVideoClass() { $('.video').classList.toggle('yt', state.mode === 'yt'); }
+// the YouTube box is a black layer that sits over the <video> in the page, so it must be hidden whenever the own player is showing
+function setVideoClass() { $('.video').classList.toggle('yt', state.mode === 'yt'); const yb = $('#yt') || $('#ytbox'); if (yb) yb.hidden = state.mode !== 'yt'; }
 // the YouTube player may refuse to start from our button (browser autoplay rules): say so; a click on the video always works
 async function checkPlaying() {
   const going = () => { let st = -1; try { st = ytp.getPlayerState(); } catch (e) {} return st === 1 || st === 0; };
@@ -266,7 +267,7 @@ async function checkPlaying() {
   // still refused: let clicks through to YouTube's own player (a direct click is always allowed to play)
   if (state.mode === 'yt' && state.wantPlay && !going()) { $('.video').classList.add('direct'); setMsg('Click the video to play.'); }
 }
-function hideYT() { const f = $('#yt'); if (f) f.hidden = true; if (ytp && ytp.pauseVideo) try { ytp.pauseVideo(); } catch (e) {} }
+function hideYT() { const f = $('#yt') || $('#ytbox'); if (f) f.hidden = true; if (ytp && ytp.pauseVideo) try { ytp.pauseVideo(); } catch (e) {} }
 async function useYT(id, start, my) {
   let YT;
   try { YT = await ytApi(); } catch (e) { if (my === tok) setMsg('Could not reach YouTube. Check the connection and hit Load again.', true); return; }
