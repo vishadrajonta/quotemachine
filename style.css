@@ -1,8 +1,8 @@
 :root{--b:#000;--w:#fff;--g:#eee;--m:#666}
 *{box-sizing:border-box}
-html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--w);color:var(--b);font:16px/1.45 "Courier New",Courier,"Liberation Mono",monospace}
-main{max-width:980px;margin:0 auto;padding:20px 16px 60px}
+html{-webkit-text-size-adjust:100%;font-size:18px} /* UI scale: ~12% up from 16px; everything in rem */
+body{margin:0;background:var(--w);color:var(--b);font:1rem/1.45 "Courier New",Courier,"Liberation Mono",monospace}
+main{max-width:1100px;margin:0 auto;padding:22px 18px 64px}
 header{border-bottom:4px solid var(--b);padding-bottom:14px;margin-bottom:20px;text-align:center}
 .brand{--fs:clamp(22px,6.4vw,64px);--u:calc(.53*var(--fs));--gap:calc(.3*var(--fs));display:flex;justify-content:center;align-items:stretch;gap:var(--gap);padding:calc(.12*var(--fs)) 0}
 .brand .qm{display:block;flex:none;width:calc(2.225*var(--u));height:calc(1.666*var(--u));fill:#000}
@@ -10,7 +10,7 @@ header{border-bottom:4px solid var(--b);padding-bottom:14px;margin-bottom:20px;t
 .brand .qm-close{align-self:flex-end}
 h1{margin:0;white-space:nowrap;font:900 italic var(--fs)/1 Inter,Arial,sans-serif;letter-spacing:-.02em}
 section{border:2px solid var(--b);margin:0 0 18px;padding:0 14px 14px}
-h2{margin:0 -14px 12px;padding:6px 14px;background:var(--b);color:var(--w);font-size:15px;text-transform:uppercase;letter-spacing:.08em;font-weight:700}
+h2{margin:0 -14px 12px;padding:6px 14px;background:var(--b);color:var(--w);font-size:0.9375rem;text-transform:uppercase;letter-spacing:.08em;font-weight:700}
 h2 span{display:inline-block;border:1px solid var(--w);padding:0 6px;margin-right:8px}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
 .row.between{justify-content:space-between}
@@ -23,10 +23,10 @@ button:disabled{opacity:.35;cursor:not-allowed}
 button:disabled:hover{background:var(--b);color:var(--w)}
 button.ghost{background:var(--w);color:var(--b)}
 button.ghost:hover{background:var(--b);color:var(--w)}
-button.big{padding:12px 28px;font-size:18px}
-.msg{margin:4px 0;min-height:1.2em;font-size:14px}
+button.big{padding:12px 28px;font-size:1.125rem}
+.msg{margin:4px 0;min-height:1.2em;font-size:0.875rem}
 .msg.err{font-weight:700}
-.small{font-size:13px;color:var(--m);margin:6px 0}
+.small{font-size:0.8125rem;color:var(--m);margin:6px 0}
 .nudge{background:var(--g);border-left:6px solid var(--b);padding:8px 10px;margin:6px 0 10px}
 [hidden]{display:none!important}
 a{color:inherit}
@@ -40,10 +40,10 @@ a{color:inherit}
 .bar #pp{width:46px;padding:8px 0;text-align:center}
 .bar input[type=range]{flex:1;accent-color:#000;min-width:60px}
 #grab{white-space:nowrap}
-.tm{font-size:14px;min-width:92px;text-align:right;white-space:nowrap}
+.tm{font-size:0.875rem;min-width:92px;text-align:right;white-space:nowrap}
 
 /* transcript */
-.inl{display:inline-flex;align-items:center;gap:6px;font-size:14px;cursor:pointer}
+.inl{display:inline-flex;align-items:center;gap:6px;font-size:0.875rem;cursor:pointer}
 .inl input{accent-color:#000;width:18px;height:18px}
 .trview{list-style:none;margin:8px 0 0;padding:0;max-height:360px;overflow-y:auto;border:2px solid var(--b);background:var(--w)}
 .trview li{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:start;padding:5px 8px;border-bottom:1px solid #ddd;cursor:pointer}
@@ -51,14 +51,14 @@ a{color:inherit}
 .trview li:hover{background:#f2f2f2}
 .trview li.now{background:#000;color:#fff}
 .trview .tts{font-weight:700;min-width:58px;text-align:center}
-.trview .add{font:inherit;font-size:13px;padding:0 8px;border:1px solid currentColor;background:transparent;color:inherit;cursor:pointer}
+.trview .add{font:inherit;font-size:0.8125rem;padding:0 8px;border:1px solid currentColor;background:transparent;color:inherit;cursor:pointer}
 .trview li.flash{outline:3px solid #000;outline-offset:-3px}
 #tredit{margin-top:10px}
 #tredit summary{cursor:pointer;font-weight:700;padding:4px 0}
 
 /* look controls */
 .look{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;margin-bottom:10px}
-.look>label{display:flex;align-items:center;gap:8px;font-size:14px}
+.look>label{display:flex;align-items:center;gap:8px;font-size:0.875rem}
 .look input[type=range]{accent-color:#000;width:130px}
 .seg{display:flex}
 .seg button{background:var(--w);color:var(--b);padding:6px 12px}
@@ -66,17 +66,17 @@ a{color:inherit}
 .seg button.on{background:var(--b);color:var(--w)}
 .more{flex-basis:100%}
 .about{border:2px solid var(--b);margin:0 0 18px;padding:6px 14px}
-.about summary{cursor:pointer;font-weight:700;text-transform:uppercase;letter-spacing:.08em;font-size:14px}
+.about summary{cursor:pointer;font-weight:700;text-transform:uppercase;letter-spacing:.08em;font-size:0.875rem}
 .about ol{margin:8px 0 4px;padding-left:22px}
 .about li{margin:2px 0}
 .ctls{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px 16px;align-items:end;padding:8px 0}
-.ctls label{display:flex;flex-direction:column;gap:4px;font-size:14px}
+.ctls label{display:flex;flex-direction:column;gap:4px;font-size:0.875rem}
 .ctls input[type=range]{width:100%;accent-color:#000}
 .ctls input[type=color]{width:100%;height:34px;border:2px solid var(--b);padding:0;background:var(--w)}
 .ctls .checks{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center}
 .ctls .checks label{flex-direction:row;align-items:center;gap:6px}
 .ctls .checks input{accent-color:#000;width:18px;height:18px}
-.ctls .checks button{padding:2px 10px;font-size:13px}
+.ctls .checks button{padding:2px 10px;font-size:0.8125rem}
 
 /* cards */
 .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
@@ -84,10 +84,10 @@ a{color:inherit}
 .card.over{background:var(--g)}
 .card .cv{position:relative;line-height:0;cursor:pointer}
 .card canvas{width:100%;height:auto;display:block}
-.card .hint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;font-size:13px;line-height:1.3;color:#333;padding:10px;pointer-events:none}
-.card textarea{font-size:15px}
-.card .cbar{display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;color:var(--m);line-height:1.3}
-.card .cbar button{padding:2px 8px;font-size:13px}
+.card .hint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;font-size:0.8125rem;line-height:1.3;color:#333;padding:10px;pointer-events:none}
+.card textarea{font-size:0.9375rem}
+.card .cbar{display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:0.75rem;color:var(--m);line-height:1.3}
+.card .cbar button{padding:2px 8px;font-size:0.8125rem}
 .card .warn{color:#000;font-weight:700}
 .card.fresh{outline:4px solid #000}
 .guide{position:absolute;inset:0;pointer-events:none}
@@ -96,10 +96,11 @@ a{color:inherit}
 .guide .bot{background:repeating-linear-gradient(45deg,rgba(255,0,60,.35) 0 6px,rgba(255,0,60,.12) 6px 12px);border-top:2px solid #ff003c}
 .guide .w169{border:2px dotted #ffe600;box-shadow:0 0 0 1px #000}
 
-footer{border-top:4px solid var(--b);padding-top:10px;margin-top:24px;font-size:14px;word-break:break-word}
+footer{border-top:4px solid var(--b);padding-top:10px;margin-top:24px;font-size:0.875rem;word-break:break-word}
 footer p{margin:4px 0}
 
 @media (max-width:700px){
+  html{font-size:16px}
   .cards{grid-template-columns:1fr}
   main{padding:12px 10px 50px}
   section{padding:0 10px 12px}
@@ -111,13 +112,13 @@ footer p{margin:4px 0}
 }
 
 /* caption controls: one kind of thing per group */
-.groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:8px;margin-bottom:10px}
+.groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:10px;margin-bottom:10px}
 .grp{border:2px solid var(--b);padding:6px 10px 8px;display:flex;flex-direction:column;gap:6px;min-width:0}
-.grp h3{margin:0;font-size:13px;text-transform:uppercase;letter-spacing:.08em}
-.grp label{display:flex;align-items:center;gap:8px;font-size:14px;justify-content:space-between}
+.grp h3{margin:0;font-size:0.8125rem;text-transform:uppercase;letter-spacing:.08em}
+.grp label{display:flex;align-items:center;gap:8px;font-size:0.875rem;justify-content:space-between}
 .grp label.inl{justify-content:flex-start}
 .grp input[type=range]{accent-color:#000;width:55%;min-width:0}
 .grp input[type=color]{width:55%;height:30px;border:2px solid var(--b);padding:0;background:var(--w)}
-.grp select{padding:4px;font-size:14px}
+.grp select{padding:4px;font-size:0.875rem}
 .grp .seg button{padding:4px 12px}
-.grp>button{align-self:flex-start;padding:2px 10px;font-size:13px}
+.grp>button{align-self:flex-start;padding:2px 10px;font-size:0.8125rem}
