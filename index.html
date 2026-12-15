@@ -76,44 +76,51 @@
 
 <section id="s3">
   <h2><span id="qn">3</span> Quotes</h2>
-  <div class="look">
-    <div class="seg" role="radiogroup" aria-label="Look">
-      <button type="button" data-look="box" class="on">Box</button>
-      <button type="button" data-look="clean">Clean</button>
-      <button type="button" data-look="caps">Caps</button>
-    </div>
-    <label>Size <input id="c-size" class="ctl" type="range" min="1" max="6" step="0.1" value="2.4"></label>
-    <label>Position <input id="c-pos" class="ctl" type="range" min="25" max="99" step="1" value="84"></label>
-    <div class="more">
-      <div class="ctls">
-        <label>Font
-          <select id="c-font" class="ctl">
-            <option value="inter">Inter</option>
-            <option value="arial">Arial</option>
-            <option value="condensed">Condensed</option>
-            <option value="mono">Mono</option>
-          </select>
-        </label>
-        <label>Case
-          <select id="c-case" class="ctl">
-            <option value="sentence">Sentence case</option>
-            <option value="upper">ALL CAPS</option>
-            <option value="lower">lowercase</option>
-          </select>
-        </label>
-        <label>Box width <input id="c-width" class="ctl" type="range" min="20" max="95" step="1" value="50"></label>
-        <label>Text color <input id="c-color" class="ctl" type="color" value="#ffffff"></label>
-        <label>Box color <input id="c-box" class="ctl" type="color" value="#000000"></label>
-        <label>Box opacity <input id="c-op" class="ctl" type="range" min="0" max="100" step="1" value="100"></label>
-        <div class="checks">
-          <label><input id="c-bold" class="ctl" type="checkbox" checked> Bold</label>
-          <label><input id="c-italic" class="ctl" type="checkbox" checked> Italic</label>
-          <label><input id="c-nobox" class="ctl" type="checkbox"> No box</label>
-          <label><input id="c-shrink" class="ctl" type="checkbox" checked> Max 3 lines</label>
-          <label><input id="c-guide" class="ctl" type="checkbox"> Crop guide</label>
-          <button id="reset" type="button" class="ghost">Reset</button>
-        </div>
+  <div class="groups">
+    <div class="grp">
+      <h3>Preset</h3>
+      <div class="seg" role="radiogroup" aria-label="Preset">
+        <button type="button" data-look="box" class="on">Box</button>
+        <button type="button" data-look="clean">Clean</button>
+        <button type="button" data-look="caps">Caps</button>
       </div>
+      <button id="reset" type="button" class="ghost">Reset</button>
+    </div>
+    <div class="grp">
+      <h3>Font</h3>
+      <select id="c-font" class="ctl" aria-label="Font">
+        <option value="inter">Inter</option>
+        <option value="arial">Arial</option>
+        <option value="condensed">Anton</option>
+        <option value="mono">Courier</option>
+      </select>
+      <label class="inl"><input id="c-bold" class="ctl" type="checkbox" checked> Bold</label>
+      <label class="inl"><input id="c-italic" class="ctl" type="checkbox" checked> Italic</label>
+    </div>
+    <div class="grp">
+      <h3>Text</h3>
+      <label>Case
+        <select id="c-case" class="ctl">
+          <option value="sentence">Sentence case</option>
+          <option value="upper">ALL CAPS</option>
+          <option value="lower">lowercase</option>
+        </select>
+      </label>
+      <label>Size <input id="c-size" class="ctl" type="range" min="1" max="6" step="0.1" value="2.4"></label>
+      <label>Color <input id="c-color" class="ctl" type="color" value="#ffffff"></label>
+    </div>
+    <div class="grp">
+      <h3>Box</h3>
+      <label class="inl"><input id="c-nobox" class="ctl" type="checkbox"> No box</label>
+      <label>Width <input id="c-width" class="ctl" type="range" min="20" max="95" step="1" value="50"></label>
+      <label>Color <input id="c-box" class="ctl" type="color" value="#000000"></label>
+      <label>Opacity <input id="c-op" class="ctl" type="range" min="0" max="100" step="1" value="100"></label>
+    </div>
+    <div class="grp">
+      <h3>Placement</h3>
+      <label>Position <input id="c-pos" class="ctl" type="range" min="25" max="99" step="1" value="84"></label>
+      <label class="inl"><input id="c-shrink" class="ctl" type="checkbox" checked> Max 3 lines</label>
+      <label class="inl"><input id="c-guide" class="ctl" type="checkbox"> Crop guide</label>
     </div>
   </div>
   <div id="cards" class="cards"></div>
