@@ -91,8 +91,7 @@ function setTitle(t, id) { if (t && state.vid === id) { state.title = t; updateC
 
 /* ---------- where the video comes from (silent, in order) ----------
    1. helper on this computer (helper/qm_helper.py) -> own <video>, clean full-res frames
-   2. public Invidious instance with CORS             -> own <video>, clean full-res frames
-   3. YouTube player (IFrame API)                     -> frames via one-time "share this tab"
+   2. YouTube player (IFrame API)                     -> frames via one-time "share this tab"
    None of this is shown to the user. */
 const HELPERS = ['http://127.0.0.1:8765', 'http://localhost:8765'];
 const INSTANCES = ['https://yt.chocolatemoo53.com'];
@@ -151,10 +150,7 @@ async function startPlayer(id, start, helperP, my) {
       catch (e) { if (my !== tok) return; }
     }
   }
-  for (const base of INSTANCES) {
-    try { const j = await fetchT(base + '/api/v1/videos/' + id + '?local=true', 8000, true); if (my !== tok) return; if (j.title) setTitle(j.title, id); await playNative(j, start, my, 1, 12000); return; }
-    catch (e) { if (my !== tok) return; }
-  }
+  // (public Invidious is used for transcripts only: its video streams load the first frame, then get refused mid-play)
   await useYT(id, start, my);
 }
 
@@ -208,12 +204,25 @@ function waitData(v, ms) {
   });
 }
 // own <video> broke mid-way (stream refused): carry on in the YouTube player at the same spot
-async function fallbackToYT() {
+async function fallbackToYT(resume) {
   if (state.mode !== 'native' || !state.vid) return;
   const t = $('#vid').currentTime || state.startSec || 0;
   stopNative(); state.mode = null;
   await useYT(state.vid, Math.floor(t), tok);
   if (ytReady) await Promise.race([ytReady, sleep(8000)]);
+  if (resume) { try { P.play(); } catch (e) {} checkPlaying(); }
+}
+// own <video> watchdog: playing but the picture or the sound is stuck for 5s -> YouTube player, keep playing
+let wd = { t: -1, a: -1, since: 0 };
+function watchdog() {
+  const v = $('#vid'), a = $('#aud');
+  if (state.mode !== 'native' || v.paused || v.ended) { wd.since = 0; return; }
+  const now = performance.now(), hasA = !!a.getAttribute('src');
+  const moved = v.currentTime !== wd.t && (!hasA || a.currentTime !== wd.a);
+  wd.t = v.currentTime; wd.a = a.currentTime;
+  if (moved) { wd.since = now; return; }
+  if (!wd.since) { wd.since = now; return; }
+  if (now - wd.since > 5000) { wd.since = 0; fallbackToYT(true); }
 }
 async function playNative(j, start, my, tries, metaMs) {
   const v = $('#vid'), a = $('#aud');
@@ -225,7 +234,7 @@ async function playNative(j, start, my, tries, metaMs) {
     catch (e) { if (n + 1 >= tries || my !== tok) { stopNative(); throw e; } await sleep(1500); }
   }
   if (my !== tok) return;
-  v.hidden = false; state.mode = 'native';
+  v.hidden = false; state.mode = 'native'; setVideoClass();
   setMsg('');
   syncBar();
 }
@@ -244,12 +253,25 @@ function ytApi() {
   });
   return ytApiP;
 }
+function setVideoClass() { $('.video').classList.toggle('yt', state.mode === 'yt'); }
+// the YouTube player may refuse to start from our button (browser autoplay rules): say so; a click on the video always works
+async function checkPlaying() {
+  const going = () => { let st = -1; try { st = ytp.getPlayerState(); } catch (e) {} return st === 1 || st === 0; };
+  for (let k = 0; k < 2; k++) {
+    await sleep(3000);
+    if (state.mode !== 'yt' || !state.wantPlay || going()) return;
+    // not started yet: nudge it once (seek to where we are + play again), then tell the user
+    if (k === 0) { try { ytp.seekTo(P.time(), true); ytp.playVideo(); } catch (e) {} }
+  }
+  // still refused: let clicks through to YouTube's own player (a direct click is always allowed to play)
+  if (state.mode === 'yt' && state.wantPlay && !going()) { $('.video').classList.add('direct'); setMsg('Click the video to play.'); }
+}
 function hideYT() { const f = $('#yt'); if (f) f.hidden = true; if (ytp && ytp.pauseVideo) try { ytp.pauseVideo(); } catch (e) {} }
 async function useYT(id, start, my) {
   let YT;
   try { YT = await ytApi(); } catch (e) { if (my === tok) setMsg('Could not reach YouTube. Check the connection and hit Load again.', true); return; }
   if (my !== tok) return;
-  state.mode = 'yt';
+  state.mode = 'yt'; setVideoClass();
   if (ytp) {
     $('#yt').hidden = false;
     ytp.cueVideoById({ videoId: id, startSeconds: start || 0 });
@@ -258,10 +280,10 @@ async function useYT(id, start, my) {
   ytReady = new Promise(res => {
     ytp = new YT.Player('ytbox', {
       host: 'https://www.youtube-nocookie.com', videoId: id,
-      playerVars: { controls: 0, cc_load_policy: 0, rel: 0, modestbranding: 1, iv_load_policy: 3, fs: 0, disablekb: 1, playsinline: 1, start: start || 0, origin: location.origin },
+      playerVars: { controls: 0, cc_load_policy: 0, rel: 0, modestbranding: 1, iv_load_policy: 3, fs: 0, disablekb: 0, playsinline: 1, start: start || 0, origin: location.origin },
       events: {
         onReady: () => { res(); if (state.mode === 'yt') setMsg(''); syncBar(); },
-        onStateChange: e => { if (e && e.data === 1) noYTCaptions(); syncBar(); },
+        onStateChange: e => { if (e && e.data === 1) { noYTCaptions(); $('.video').classList.remove('direct'); if ($('#msg').textContent === 'Click the video to play.') setMsg(''); } syncBar(); },
         onError: e => { if (state.mode !== 'yt') return; const c = e && e.data; setMsg(c === 101 || c === 150 ? 'This video does not allow playing on other sites. Try another link.' : c === 100 ? 'Video not found.' : 'YouTube could not play this video.', true); },
       },
     });
@@ -296,7 +318,11 @@ function syncBar() {
   $('#pp').setAttribute('aria-label', paused ? 'Play' : 'Pause');
   followTranscript(t);
 }
-function togglePlay() { if (!state.mode) return; if (P.paused()) P.play(); else P.pause(); setTimeout(syncBar, 120); }
+function togglePlay() {
+  if (!state.mode) return;
+  if (P.paused()) { state.wantPlay = true; P.play(); checkPlaying(); } else { state.wantPlay = false; P.pause(); }
+  setTimeout(syncBar, 120);
+}
 function seek(t) {
   if (!state.vid) { setMsg('Paste a link first.', true); return; }
   if (state.mode === 'native') P.seek(t);
@@ -815,9 +841,19 @@ function init() {
   const sc = $('#scrub');
   sc.addEventListener('input', () => { scrubbing = true; $('#tm').textContent = fmt(+sc.value) + ' / ' + fmt(P.dur()); });
   sc.addEventListener('change', () => { scrubbing = false; if (state.mode) P.seek(+sc.value); syncBar(); });
-  setInterval(syncBar, 250);
+  setInterval(() => { syncBar(); watchdog(); }, 250);
+  // spacebar = play / pause (not while typing; inside the YouTube player YouTube handles it)
+  document.addEventListener('keydown', e => {
+    if (e.code !== 'Space' && e.key !== ' ') return;
+    const tg = e.target, tag = tg && tg.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || (tg && tg.isContentEditable)) return;
+    if (!state.mode) return;
+    e.preventDefault(); togglePlay();
+  });
   ['play', 'pause', 'seeked', 'loadedmetadata'].forEach(ev => $('#vid').addEventListener(ev, syncBar));
-  $('#vid').addEventListener('error', () => { if (state.mode === 'native' && $('#vid').getAttribute('src')) fallbackToYT(); });
+  $('#vid').addEventListener('play', () => { state.wantPlay = true; });
+  $('#vid').addEventListener('error', () => { if (state.mode === 'native' && $('#vid').getAttribute('src')) fallbackToYT(state.wantPlay); });
+  $('#aud').addEventListener('error', () => { if (state.mode === 'native' && $('#aud').getAttribute('src')) fallbackToYT(state.wantPlay); });
   $('#grab').onclick = () => grab(null, null);
   const ag = $('#autograb'); ag.checked = localStorage.getItem('qm-autograb') === '1';
   ag.onchange = () => localStorage.setItem('qm-autograb', ag.checked ? '1' : '0');
@@ -835,7 +871,7 @@ function init() {
     if (hb && state.vid && state.mode === 'yt') { const my = ++tok; startPlayer(state.vid, Math.floor(P.time()) || state.startSec, Promise.resolve(hb), my); }
   };
   render(); updateCredit();
-  window.__qm = { state, P, grab, slugify, stamp, fileNames, parseYT, vttToTranscript, parseTranscript, probeHelper, lineAt };
+  window.__qm = { yt: () => ytp, state, P, grab, slugify, stamp, fileNames, parseYT, vttToTranscript, parseTranscript, probeHelper, lineAt };
 }
 init();
 })();

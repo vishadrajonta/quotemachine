@@ -35,6 +35,7 @@ a{color:inherit}
 .video{position:relative;aspect-ratio:16/9;background:#000;border:2px solid var(--b);margin-top:6px}
 .video video,.video iframe,#ytbox{position:absolute;inset:0;width:100%;height:100%;border:0;background:#000}
 #shield{position:absolute;inset:0;cursor:pointer;z-index:2}
+.video.direct #shield{pointer-events:none} /* YouTube refused to start from our controls: clicks go straight to it */
 .bar{display:flex;gap:8px;align-items:center;margin-top:8px}
 .bar #pp{width:46px;padding:8px 0;text-align:center}
 .bar input[type=range]{flex:1;accent-color:#000;min-width:60px}
