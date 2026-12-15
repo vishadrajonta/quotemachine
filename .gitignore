@@ -1,1 +1,5 @@
 helper/__pycache__/
+.venv/
+.qm_secret
+*.log
+helper/server/public_url

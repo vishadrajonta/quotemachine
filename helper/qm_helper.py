@@ -20,8 +20,14 @@ Needs: Python 3.8+ and yt-dlp (`pip install -U "yt-dlp[default]"` or `brew insta
 Everything else is the standard library. Only listens on 127.0.0.1.
 """
 import argparse
+import collections
+import hashlib
+import hmac
 import json
+import os
 import re
+import secrets
+import ssl
 import sys
 import threading
 import time
@@ -30,14 +36,31 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = '1.0'
+VERSION = '1.1'
 ID_RE = re.compile(r'^[\w-]{11}$')
 CACHE_TTL = 3600            # seconds an extraction is reused (URLs are IP-locked to this machine)
 DEFAULT_CHUNK = 10 * 1024 * 1024   # YouTube throttles huge open ranges; fetch upstream in <=10 MB pieces
 UA = ('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/124.0 Safari/537.36')
 
-CONFIG = {'cookies_from_browser': None, 'chunk': DEFAULT_CHUNK, 'verbose': False}
+CONFIG = {'cookies_from_browser': None, 'chunk': DEFAULT_CHUNK, 'verbose': False,
+          # ---- public mode (reached through a tunnel such as Tailscale Funnel) ----
+          'public_url': None,                                  # e.g. https://black.tailnet.ts.net (else X-Forwarded-Host)
+          'origins': ['https://vishadrajonta.github.io'],      # sites allowed to use the helper over the internet
+          'secret': secrets.token_bytes(32),                   # signs /stream + caption urls (replaced by --secret-file)
+          'token_ttl': 6 * 3600,                               # signed urls stay valid this long
+          'max_duration': 6 * 3600,                            # refuse longer videos and live streams (public only)
+          'max_response': 64 * 1024 * 1024,                    # max bytes per public /stream response (browsers re-request)
+          'api_rate': (40, 60),                                # per client IP: requests per seconds on /api
+          'extract_rate': (40, 600),                           # whole server: new yt-dlp extractions per seconds (public)
+          'max_streams_ip': 8, 'max_streams': 32}              # concurrent public /stream responses
+LOCAL_ORIGIN_RE = re.compile(r'^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$')
+LOCAL_HOSTS = ('localhost', '127.0.0.1', '[::1]', '::1')
+try:                                    # python.org builds on macOS ship without a CA bundle
+    import certifi
+    SSL_CTX = ssl.create_default_context(cafile=certifi.where())
+except Exception:                       # noqa
+    SSL_CTX = None
 _cache = {}                 # id -> (time, info)
 _locks = {}
 _locks_guard = threading.Lock()
@@ -45,6 +68,58 @@ _locks_guard = threading.Lock()
 
 def log(*a):
     print(time.strftime('%H:%M:%S'), *a, flush=True)
+
+
+# ------------------------------------------------------------- public guard
+def origin_ok(o):
+    return bool(o) and (o in CONFIG['origins'] or bool(LOCAL_ORIGIN_RE.match(o)))
+
+
+def sign(vid, what, exp=None):
+    exp = int(exp if exp is not None else time.time() + CONFIG['token_ttl'])
+    mac = hmac.new(CONFIG['secret'], ('%s|%s|%d' % (vid, what, exp)).encode(), hashlib.sha256).hexdigest()[:32]
+    return '%d.%s' % (exp, mac)
+
+
+def token_ok(tok, vid, what):
+    try:
+        exp_s, mac = tok.split('.', 1)
+        exp = int(exp_s)
+    except Exception:                   # noqa
+        return False
+    if exp < time.time():
+        return False
+    return hmac.compare_digest(sign(vid, what, exp).split('.', 1)[1], mac)
+
+
+class Limiter:
+    """Sliding window: at most n hits per 'per' seconds for each key."""
+    def __init__(self, n, per):
+        self.n, self.per, self.hits, self.lock = n, per, {}, threading.Lock()
+
+    def allow(self, key):
+        now = time.time()
+        with self.lock:
+            q = self.hits.setdefault(key, collections.deque())
+            while q and now - q[0] > self.per:
+                q.popleft()
+            if len(q) >= self.n:
+                return False
+            q.append(now)
+            if len(self.hits) > 5000:
+                for k in [k for k, v in self.hits.items() if not v]:
+                    del self.hits[k]
+            return True
+
+
+_limits = {}
+_streams = {'total': 0, 'ip': collections.Counter(), 'lock': threading.Lock()}
+
+
+def limiter(name):
+    if name not in _limits:
+        _limits[name] = Limiter(*CONFIG[name])
+    return _limits[name]
 
 
 # ---------------------------------------------------------------- extraction
@@ -109,7 +184,7 @@ def to_invidious(info, base):
             continue
         v, a = _has(f.get('vcodec')), _has(f.get('acodec'))
         itag = str(f['format_id'])
-        url = '%s/stream?id=%s&itag=%s' % (base, vid, urllib.parse.quote(itag, safe=''))
+        url = '%s/stream?id=%s&itag=%s&t=%s' % (base, vid, urllib.parse.quote(itag, safe=''), sign(vid, 'itag:' + itag))
         w, h = f.get('width'), f.get('height')
         if v and a:
             ctype = 'video/%s; codecs="%s, %s"' % ('webm' if f.get('ext') == 'webm' else 'mp4', f.get('vcodec'), f.get('acodec'))
@@ -185,7 +260,7 @@ def fetch_text(url, tries=5):
     for n in range(tries):
         try:
             req = urllib.request.Request(url, headers={'User-Agent': UA, 'Accept-Language': 'en-US,en;q=0.9'})
-            with urllib.request.urlopen(req, timeout=25) as r:
+            with urllib.request.urlopen(req, timeout=25, context=SSL_CTX) as r:
                 text = r.read().decode('utf-8', 'replace')
                 _CAP_CACHE[url] = (time.time(), text)
                 return text
@@ -206,7 +281,7 @@ def upstream_open(url, headers, start, end):
     h = dict(headers)
     h['Range'] = 'bytes=%d-%d' % (start, end)
     h.setdefault('User-Agent', UA)
-    return urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=25)
+    return urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=25, context=SSL_CTX)
 
 
 def parse_range(hdr):
@@ -224,6 +299,32 @@ def parse_range(hdr):
 class Handler(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     server_version = 'qm_helper/' + VERSION
+    timeout = 60                                    # drop idle / stalled connections
+
+    # -- who is asking
+    def is_public(self):
+        """True when the request came through a tunnel (Tailscale Funnel adds X-Forwarded-*), or a non-local Host."""
+        h = self.headers
+        if h.get('X-Forwarded-For') or h.get('X-Forwarded-Host') or h.get('Tailscale-Funnel-Request') or h.get('Forwarded'):
+            return True
+        host = (h.get('Host') or 'localhost').lower()
+        host = host.split(']')[0] + ']' if host.startswith('[') else host.rsplit(':', 1)[0]
+        return host not in LOCAL_HOSTS
+
+    def client_ip(self):
+        xff = self.headers.get('X-Forwarded-For')
+        return xff.split(',')[0].strip() if xff else self.client_address[0]
+
+    def req_origin(self):
+        o = self.headers.get('Origin')
+        if o and o != 'null':
+            return o
+        ref = self.headers.get('Referer')
+        if ref:
+            u = urllib.parse.urlparse(ref)
+            if u.scheme and u.netloc:
+                return '%s://%s' % (u.scheme, u.netloc)
+        return None
 
     def log_message(self, fmt, *args):
         pass
@@ -243,8 +344,14 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- helpers
     def cors(self):
-        self.send_header('Access-Control-Allow-Origin', '*')
-        self.send_header('Access-Control-Allow-Private-Network', 'true')
+        if self.is_public():
+            o = self.headers.get('Origin')
+            if not origin_ok(o):
+                return                                  # no CORS for other sites
+            self.send_header('Access-Control-Allow-Origin', o)
+        else:
+            self.send_header('Access-Control-Allow-Origin', '*')
+            self.send_header('Access-Control-Allow-Private-Network', 'true')
         self.send_header('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS')
         self.send_header('Access-Control-Allow-Headers', self.headers.get('Access-Control-Request-Headers') or 'Range, Content-Type')
         self.send_header('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges, Content-Type')
@@ -269,7 +376,59 @@ class Handler(BaseHTTPRequestHandler):
         self.send_body(code, {'error': msg})
 
     def base(self):
+        if self.is_public():
+            if CONFIG['public_url']:
+                return CONFIG['public_url'].rstrip('/')
+            if self.headers.get('X-Forwarded-Host'):
+                return '%s://%s' % (self.headers.get('X-Forwarded-Proto') or 'https', self.headers.get('X-Forwarded-Host'))
         return 'http://' + (self.headers.get('Host') or 'localhost:%d' % self.server.server_port)
+
+    def guard(self, u, q):
+        """Public requests only. Returns (code, message) to refuse, or None if the request may go ahead."""
+        if len(self.path) > 2048:
+            return 414, 'url too long'
+        if u.path in ('/', '/health'):
+            return None
+        o = self.req_origin()
+        if o and not origin_ok(o):
+            return 403, 'origin not allowed'
+        m = re.match(r'^/api/v1/captions/([\w-]{11})/vtt/?$', u.path)
+        if m:                                       # signed url from /api/v1/captions
+            lang = (q.get('lang') or [''])[0]
+            auto = 1 if (q.get('auto') or ['0'])[0] == '1' else 0
+            if not token_ok((q.get('t') or [''])[0], m.group(1), 'cap:%s:%d' % (lang, auto)):
+                return 403, 'bad or expired link'
+            return None
+        if u.path.startswith('/api/'):
+            if not o:
+                return 403, 'origin required'
+            if not limiter('api_rate').allow(self.client_ip()):
+                return 429, 'slow down'
+            return None
+        if u.path == '/stream':                     # media elements may send no Origin: the signed url is the key
+            vid = (q.get('id') or [''])[0]
+            itag = (q.get('itag') or [''])[0]
+            if not token_ok((q.get('t') or [''])[0], vid, 'itag:' + itag):
+                return 403, 'bad or expired link'
+            return None
+        return 404, 'not found'
+
+    def public_extract_ok(self, vid):
+        hit = _cache.get(vid)
+        if hit and time.time() - hit[0] < CACHE_TTL:
+            return True
+        return limiter('extract_rate').allow('all')
+
+    def check_length(self, info):
+        if not self.is_public():
+            return True
+        if info.get('is_live') or info.get('live_status') in ('is_live', 'is_upcoming', 'post_live'):
+            self.err(422, 'live streams are not supported')
+            return False
+        if (info.get('duration') or 0) > CONFIG['max_duration']:
+            self.err(422, 'video is longer than %d hours' % (CONFIG['max_duration'] // 3600))
+            return False
+        return True
 
     # -- verbs
     def do_OPTIONS(self):
@@ -282,6 +441,14 @@ class Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(u.query)
         try:
+            if self.is_public():
+                bad = self.guard(u, q)
+                if bad:
+                    return self.err(*bad)
+                if u.path.startswith('/api/v1/') and '/vtt' not in u.path:
+                    m = re.match(r'^/api/v1/\w+/([\w-]{11})', u.path)
+                    if m and not self.public_extract_ok(m.group(1)):
+                        return self.err(429, 'server busy, try again in a few minutes')
             if u.path in ('/', '/health'):
                 return self.send_body(200, {'ok': True, 'name': 'qm_helper', 'version': VERSION, 'ytdlp': _ytdlp_version()})
             m = re.match(r'^/api/v1/videos/([\w-]{11})/?$', u.path)
@@ -305,13 +472,18 @@ class Handler(BaseHTTPRequestHandler):
     # -- routes
     def videos(self, vid):
         info = get_info(vid)
+        if not self.check_length(info):
+            return
         self.send_body(200, to_invidious(info, self.base()))
 
     def captions(self, vid, q):
         info = get_info(vid)
+        if not self.check_length(info):
+            return
         tracks = caption_tracks(info)
         caps = [{'label': lab, 'languageCode': lang,
-                 'url': '%s/api/v1/captions/%s/vtt?lang=%s&auto=%d' % (self.base(), vid, urllib.parse.quote(lang), 1 if auto else 0)}
+                 'url': '%s/api/v1/captions/%s/vtt?lang=%s&auto=%d&t=%s' % (self.base(), vid, urllib.parse.quote(lang), 1 if auto else 0,
+                                                                         sign(vid, 'cap:%s:%d' % (lang, 1 if auto else 0)))}
                 for lab, lang, auto, _ in tracks]
         self.send_body(200, {'captions': caps})
 
@@ -364,6 +536,27 @@ class Handler(BaseHTTPRequestHandler):
         raise last
 
     def stream(self, q):
+        if not self.is_public():
+            return self._stream(q)
+        ip = self.client_ip()
+        with _streams['lock']:
+            busy = _streams['total'] >= CONFIG['max_streams'] or _streams['ip'][ip] >= CONFIG['max_streams_ip']
+            if not busy:
+                _streams['total'] += 1
+                _streams['ip'][ip] += 1
+        if busy:
+            self.close_connection = True
+            return self.err(429, 'too many streams')
+        try:
+            return self._stream(q)
+        finally:
+            with _streams['lock']:
+                _streams['total'] -= 1
+                _streams['ip'][ip] -= 1
+                if _streams['ip'][ip] <= 0:
+                    del _streams['ip'][ip]
+
+    def _stream(self, q):
         vid = (q.get('id') or [''])[0]
         itag = (q.get('itag') or [''])[0]
         if not ID_RE.match(vid) or not itag:
@@ -389,6 +582,8 @@ class Handler(BaseHTTPRequestHandler):
                 want = ('r', s0, None)
             start = want[1] if want else 0
             req_end = want[2] if want else None
+            if want and self.is_public() and (req_end is None or req_end - start + 1 > CONFIG['max_response']):
+                req_end = start + CONFIG['max_response'] - 1     # partial 206; the browser asks for the rest
             first_end = start + chunk - 1 if req_end is None else min(req_end, start + chunk - 1)
             resp = self.open_up(vid, itag, start, first_end, st)
         except urllib.error.HTTPError as e:
@@ -488,7 +683,24 @@ def main(argv=None):
     ap.add_argument('--port', type=int, default=8765)
     ap.add_argument('--cookies-from-browser', metavar='BROWSER', help='e.g. chrome, safari, firefox (only if YouTube asks to sign in)')
     ap.add_argument('--verbose', action='store_true')
+    ap.add_argument('--public-url', help='public https address of this helper (e.g. the Tailscale Funnel url)')
+    ap.add_argument('--allow-origin', action='append', default=[], help='extra site allowed over the internet (repeatable)')
+    ap.add_argument('--secret-file', help='file holding the url-signing key (created if missing), so links survive restarts')
     a = ap.parse_args(argv)
+    CONFIG['public_url'] = a.public_url
+    CONFIG['origins'] = CONFIG['origins'] + a.allow_origin
+    if a.secret_file:
+        try:
+            with open(a.secret_file, 'rb') as fh:
+                key = fh.read()
+            if len(key) < 32:
+                raise OSError('short key')
+        except OSError:
+            key = secrets.token_bytes(32)
+            fd = os.open(a.secret_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, 'wb') as fh:
+                fh.write(key)
+        CONFIG['secret'] = key
     CONFIG['cookies_from_browser'] = a.cookies_from_browser
     CONFIG['verbose'] = a.verbose
     if _ytdlp_version() is None:

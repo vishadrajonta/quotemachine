@@ -126,4 +126,41 @@ def worker(i):
 ts = [threading.Thread(target=worker, args=(i,)) for i in range(8)]; [t.start() for t in ts]; [t.join() for t in ts]
 check('8 parallel ranges intact', all(res) and len(res) == 8)
 
+
+# ---- public mode (request arrives through Tailscale Funnel: X-Forwarded-* headers) ----
+SITE = 'https://vishadrajonta.github.io'
+PUB = {'X-Forwarded-For': '203.0.113.9', 'X-Forwarded-Host': 'black.example.ts.net', 'X-Forwarded-Proto': 'https'}
+def preq(method, path, extra=None):
+    h = dict(PUB); h.update(extra or {}); return req(method, path, h)
+s, h, b = preq('GET', '/health'); check('public health ok, no CORS without origin', s == 200 and 'access-control-allow-origin' not in h)
+s, h, b = preq('GET', '/api/v1/videos/abcdefghijk'); check('public api without Origin -> 403', s == 403)
+s, h, b = preq('GET', '/api/v1/videos/abcdefghijk', {'Origin': 'https://evil.example'}); check('public api other origin -> 403, no CORS', s == 403 and 'access-control-allow-origin' not in h)
+s, h, b = preq('GET', '/api/v1/videos/abcdefghijk', {'Origin': SITE}); j = json.loads(b)
+check('public api from site -> 200, echo origin', s == 200 and h.get('access-control-allow-origin') == SITE and 'access-control-allow-private-network' not in h)
+pu = j['adaptiveFormats'][0]['url']
+check('public urls use https forwarded host + token', pu.startswith('https://black.example.ts.net/stream?id=abcdefghijk&itag=137&t='), pu)
+path = pu.replace('https://black.example.ts.net', '')
+s, h, b = preq('GET', path, {'Range': 'bytes=0-99'}); check('public stream with token, no Origin -> 206', s == 206 and b == v[:100])
+s, h, b = preq('GET', path, {'Range': 'bytes=0-99', 'Origin': SITE}); check('public stream from site -> CORS echo', s == 206 and h.get('access-control-allow-origin') == SITE)
+s, h, b = preq('GET', '/stream?id=abcdefghijk&itag=137', {'Range': 'bytes=0-99'}); check('public stream without token -> 403', s == 403)
+s, h, b = preq('GET', path.replace('itag=137', 'itag=140'), {'Range': 'bytes=0-99'}); check('token bound to itag', s == 403)
+s, h, b = preq('GET', '/stream?id=abcdefghijk&itag=137&t=1.abc', {'Range': 'bytes=0-99'}); check('expired/forged token -> 403', s == 403)
+s, h, b = preq('GET', path, {'Range': 'bytes=0-99', 'Referer': 'https://evil.example/x'}); check('public stream bad referer -> 403', s == 403)
+old = H.CONFIG['max_response']; H.CONFIG['max_response'] = 1000
+s, h, b = preq('GET', path, {'Range': 'bytes=0-'}); check('public open range capped', s == 206 and b == v[:1000] and h['content-range'] == 'bytes 0-999/%d' % n, (s, h.get('content-range')))
+H.CONFIG['max_response'] = old
+s, h, b = preq('GET', '/api/v1/captions/abcdefghijk', {'Origin': SITE}); cu = json.loads(b)['captions'][0]['url']
+s, h, b = preq('GET', cu.replace('https://black.example.ts.net', '')); check('public signed caption vtt', s == 200 and b.decode() == VTT)
+s, h, b = preq('GET', '/api/v1/captions/abcdefghijk/vtt?lang=en&auto=1'); check('public caption without token -> 403', s == 403)
+INFO['duration'] = 99999; H._cache.clear()
+s, h, b = preq('GET', '/api/v1/videos/abcdefghijk', {'Origin': SITE}); check('public: too-long video -> 422', s == 422)
+s, h, b = req('GET', '/api/v1/videos/abcdefghijk'); check('local: long video still fine', s == 200)
+INFO['duration'] = 20
+H.CONFIG['api_rate'] = (3, 60); H._limits.clear()
+codes = [preq('GET', '/api/v1/videos/abcdefghijk', {'Origin': SITE, 'X-Forwarded-For': '198.51.100.7'})[0] for _ in range(5)]
+check('public api rate limit per IP', codes[:3] == [200] * 3 and codes[3:] == [429, 429], codes)
+s, h, b = preq('GET', '/api/v1/videos/abcdefghijk', {'Origin': SITE, 'X-Forwarded-For': '198.51.100.8'}); check('other IP unaffected', s == 200)
+s, h, b = preq('OPTIONS', '/api/v1/videos/abcdefghijk', {'Origin': SITE, 'Access-Control-Request-Method': 'GET'}); check('public preflight echoes site', s == 204 and h.get('access-control-allow-origin') == SITE)
+s, h, b = preq('GET', '/nope', {'Origin': SITE}); check('public unknown path 404', s == 404)
+
 print('\n%d passed, %d failed' % (ok, fail)); sys.exit(1 if fail else 0)

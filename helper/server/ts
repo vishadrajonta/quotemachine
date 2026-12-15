@@ -1,0 +1,3 @@
+#!/bin/bash
+# tailscale CLI pointed at the userspace daemon:  helper/server/ts status | ts funnel status | ...
+exec /opt/homebrew/bin/tailscale --socket="$HOME/Library/Application Support/qm-tailscale/tailscaled.sock" "$@"
